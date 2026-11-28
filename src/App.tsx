@@ -727,7 +727,7 @@ export default function App() {
                 className="flex items-center gap-2 text-left"
               >
                 <TimerIcon className="size-4 text-blue-400" />
-                <span className="font-mono text-sm font-bold tabular-nums">
+                <span className="font-display text-sm font-bold tabular-nums">
                   {fmtCountdown(timer.remainingSeconds)}
                 </span>
                 <span className="hidden max-w-[140px] truncate text-xs text-slate-300 sm:inline">

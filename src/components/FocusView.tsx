@@ -114,7 +114,7 @@ export function FocusView({
                   key={m}
                   type="button"
                   onClick={() => onSetPreset(m)}
-                  className={`min-h-[36px] min-w-[38px] rounded-md px-2.5 font-mono text-xs font-semibold tabular-nums transition-colors ${
+                  className={`min-h-[36px] min-w-[38px] rounded-md px-2.5 text-xs font-semibold tabular-nums transition-colors ${
                     currentMinutes === m && !state.customTimers.some((ct) => ct.label === timer.title)
                       ? 'bg-white text-slate-900 shadow-2xs dark:bg-slate-950 dark:text-white'
                       : 'text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white'
@@ -132,7 +132,7 @@ export function FocusView({
                       type="button"
                       onClick={() => onSetPreset(ct.minutes, ct.label)}
                       title={ct.label}
-                      className={`min-h-[36px] min-w-[38px] rounded-md px-2.5 font-mono text-xs font-semibold tabular-nums transition-colors ${
+                      className={`min-h-[36px] min-w-[38px] rounded-md px-2.5 text-xs font-semibold tabular-nums transition-colors ${
                         isSelected
                           ? 'bg-white text-slate-900 shadow-2xs dark:bg-slate-950 dark:text-white'
                           : 'text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white'
@@ -200,7 +200,7 @@ export function FocusView({
                   max={360}
                   value={newMinutes}
                   onChange={(e) => setNewMinutes(e.target.value)}
-                  className="min-h-[40px] w-full rounded-lg border border-slate-200 bg-white px-3 font-mono text-sm tabular-nums text-slate-900 outline-none focus:border-blue-600 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                  className="min-h-[40px] w-full rounded-lg border border-slate-200 bg-white px-3 text-sm tabular-nums text-slate-900 outline-none focus:border-blue-600 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
                 />
               </label>
 
@@ -249,7 +249,7 @@ export function FocusView({
                 />
               </svg>
               <div className="absolute inset-0 flex flex-col items-center justify-center px-6 text-center">
-                <span className="font-mono text-4xl font-bold tracking-tight tabular-nums text-slate-900 dark:text-white">
+                <span className="font-display text-4xl font-bold tracking-tight tabular-nums text-slate-900 dark:text-white">
                   {fmtCountdown(timer.remainingSeconds)}
                 </span>
                 <span className="mt-1.5 line-clamp-2 max-w-[140px] text-xs font-medium text-slate-500 dark:text-slate-400">
@@ -352,7 +352,7 @@ export function FocusView({
                   <span className="truncate font-medium text-slate-700 dark:text-slate-200">
                     {s.title}
                   </span>
-                  <span className="shrink-0 font-mono tabular-nums text-slate-500 dark:text-slate-400">
+                  <span className="shrink-0 tabular-nums text-slate-500 dark:text-slate-400">
                     {Math.max(1, Math.round(s.durationSeconds / 60))} ·{' '}
                     {new Date(s.completedAt).toLocaleTimeString('pt-BR', {
                       hour: '2-digit',
@@ -405,7 +405,7 @@ export function FocusView({
                         <span className="truncate text-sm font-semibold text-slate-900 dark:text-white">
                           {h.name}
                         </span>
-                        <span className="font-mono text-sm font-bold tabular-nums text-slate-900 dark:text-white">
+                        <span className="font-display text-sm font-bold tabular-nums text-slate-900 dark:text-white">
                           {streak}d
                         </span>
                       </div>
@@ -426,7 +426,7 @@ export function FocusView({
         <section className="rounded-2xl bg-slate-900 p-5 text-white dark:border dark:border-slate-800 dark:bg-slate-950">
           <div className="mb-4 flex items-center justify-between">
             <h2 className="font-display text-base font-bold">Esta semana</h2>
-            <span className="font-mono text-xs tabular-nums text-slate-400">
+            <span className="text-xs tabular-nums text-slate-400">
               {todayBlocks.length} no dia
             </span>
           </div>
@@ -459,7 +459,7 @@ export function FocusView({
 
           <div className="mt-4 flex items-center justify-between rounded-xl bg-white/10 px-4 py-3">
             <span className="text-xs text-slate-300">Conclusão semanal</span>
-            <span className="font-mono text-lg font-bold tabular-nums">{weekPct}%</span>
+            <span className="font-display text-lg font-bold tabular-nums">{weekPct}%</span>
           </div>
         </section>
       </aside>

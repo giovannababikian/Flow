@@ -274,7 +274,7 @@ export function BlockEditorSheet({
                   step={300}
                   value={start}
                   onChange={(e) => setStart(e.target.value)}
-                  className="min-h-[44px] w-full min-w-0 rounded-xl border border-slate-200 bg-slate-50/70 px-3 font-mono text-base tabular-nums text-slate-900 outline-none focus:border-blue-600 sm:text-sm dark:border-slate-700 dark:bg-slate-800/70 dark:text-white"
+                  className="min-h-[44px] w-full min-w-0 rounded-xl border border-slate-200 bg-slate-50/70 px-3 text-base font-medium tabular-nums text-slate-900 outline-none focus:border-blue-600 sm:text-sm dark:border-slate-700 dark:bg-slate-800/70 dark:text-white"
                 />
               </label>
 
@@ -290,7 +290,7 @@ export function BlockEditorSheet({
                     const digits = e.target.value.replace(/[^0-9]/g, '');
                     setDurationText(digits);
                   }}
-                  className="min-h-[44px] w-full min-w-0 rounded-xl border border-slate-200 bg-slate-50/70 px-3 font-mono text-base tabular-nums text-slate-900 outline-none focus:border-blue-600 sm:text-sm dark:border-slate-700 dark:bg-slate-800/70 dark:text-white"
+                  className="min-h-[44px] w-full min-w-0 rounded-xl border border-slate-200 bg-slate-50/70 px-3 text-base font-medium tabular-nums text-slate-900 outline-none focus:border-blue-600 sm:text-sm dark:border-slate-700 dark:bg-slate-800/70 dark:text-white"
                 />
               </label>
             </div>
@@ -298,7 +298,7 @@ export function BlockEditorSheet({
             <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500 dark:text-slate-400">
               <span>
                 Termina às{' '}
-                <strong className="font-mono tabular-nums text-slate-800 dark:text-slate-200">
+                <strong className="font-semibold tabular-nums text-slate-800 dark:text-slate-200">
                   {fmtTime(endMin)}
                 </strong>
               </span>
@@ -308,7 +308,7 @@ export function BlockEditorSheet({
                     key={preset}
                     type="button"
                     onClick={() => setDurationText(String(preset))}
-                    className={`min-h-[32px] rounded-md px-2.5 font-mono text-xs font-medium tabular-nums transition-colors ${
+                    className={`min-h-[32px] rounded-md px-2.5 text-xs font-semibold tabular-nums transition-colors ${
                       Number(durationText) === preset
                         ? 'bg-slate-900 text-white dark:bg-blue-600'
                         : 'bg-slate-100 text-slate-600 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-300'

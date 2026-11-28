@@ -204,7 +204,7 @@ export function SyncBackupSheet({
             <input
               value={draftKey}
               onChange={(e) => setDraftKey(e.target.value)}
-              className="min-h-[44px] flex-1 rounded-xl border border-slate-200 bg-slate-50 px-3 font-mono text-sm text-slate-900 outline-none focus:border-blue-600 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+              className="min-h-[44px] flex-1 rounded-xl border border-slate-200 bg-slate-50 px-3 text-sm font-medium text-slate-900 outline-none focus:border-blue-600 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
               placeholder="Ex.: meu-rhythm-2026"
             />
             <button
@@ -306,7 +306,7 @@ export function SyncBackupSheet({
                   <p className="truncate text-xs font-semibold text-slate-800 dark:text-slate-100">
                     {b.label}
                   </p>
-                  <p className="mt-0.5 font-mono text-[11px] tabular-nums text-slate-500 dark:text-slate-400">
+                  <p className="mt-0.5 text-[11px] tabular-nums text-slate-500 dark:text-slate-400">
                     {new Date(b.createdAt).toLocaleString('pt-BR', {
                       day: '2-digit',
                       month: '2-digit',

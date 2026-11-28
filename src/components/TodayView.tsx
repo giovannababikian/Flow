@@ -254,7 +254,7 @@ export function TodayView({
               })}
             </h1>
             {(dayBullets.length > 0 || visibleBlocks.length > 0) && (
-              <p className="mt-0.5 font-mono text-xs tabular-nums text-slate-500 dark:text-slate-400">
+              <p className="mt-0.5 text-xs font-medium tabular-nums text-slate-500 dark:text-slate-400">
                 {dayBullets.filter((b) => !b.done).length} pendentes · {visibleBlocks.length} blocos
               </p>
             )}
@@ -295,7 +295,7 @@ export function TodayView({
                 <span className="text-[11px] font-medium uppercase opacity-70">
                   {d.toLocaleDateString('pt-BR', { weekday: 'short' }).slice(0, 3)}
                 </span>
-                <span className="mt-0.5 font-mono text-sm font-bold tabular-nums">
+                <span className="mt-0.5 font-display text-sm font-bold tabular-nums">
                   {d.getDate()}
                 </span>
                 <span
@@ -345,7 +345,7 @@ export function TodayView({
                 Bullet Notes
               </h2>
               {dayBullets.length > 0 && (
-                <span className="font-mono text-xs tabular-nums text-slate-400">
+                <span className="text-xs font-medium tabular-nums text-slate-400">
                   {dayBullets.filter((b) => b.done).length}/{dayBullets.length}
                 </span>
               )}
@@ -443,9 +443,9 @@ export function TodayView({
             <div className="divide-y divide-slate-100 dark:divide-slate-800/80">
               {dayBullets.length === 0 ? (
                 <p className="py-6 text-center text-xs text-slate-400 dark:text-slate-500">
-                  Lista vazia · digite acima ou use <span className="font-mono">!</span>,{' '}
-                  <span className="font-mono">-</span>, <span className="font-mono">o</span> para
-                  alternar o tipo.
+                  Lista vazia · digite acima ou use <strong className="font-semibold">!</strong>,{' '}
+                  <strong className="font-semibold">-</strong>,{' '}
+                  <strong className="font-semibold">o</strong> para alternar o tipo.
                 </p>
               ) : (
                 <AnimatePresence initial={false}>
@@ -689,7 +689,7 @@ export function TodayView({
                     style={{ top: `${((minute - state.dayRange.start) / rangeSpan) * 100}%` }}
                     aria-label={`Agendar às ${fmtTime(minute)}`}
                   >
-                    <span className="absolute -left-12 w-10 -translate-y-1/2 text-right font-mono text-[11px] font-medium tabular-nums text-slate-400 group-hover:text-blue-600 sm:-left-14 sm:w-11 sm:text-xs dark:text-slate-500">
+                    <span className="absolute -left-12 w-10 -translate-y-1/2 text-right text-[11px] font-medium tabular-nums text-slate-400 group-hover:text-blue-600 sm:-left-14 sm:w-11 sm:text-xs dark:text-slate-500">
                       {fmtTime(minute)}
                     </span>
                   </button>
@@ -753,7 +753,7 @@ export function TodayView({
                         <span className="block truncate font-display text-sm font-semibold">
                           {block.title}
                         </span>
-                        <span className="block truncate font-mono text-[11px] tabular-nums opacity-75">
+                        <span className="block truncate text-[11px] font-medium tabular-nums opacity-75">
                           {fmtTime(renderedStart)}–{fmtTime(renderedStart + block.duration)} ·{' '}
                           {frequencyLabel(block.days, block.dateOverride)}
                         </span>
@@ -806,7 +806,7 @@ export function TodayView({
                     </div>
 
                     {draggedBlockId === block.id && (
-                      <span className="pointer-events-none absolute right-2 top-1 rounded-md bg-slate-900 px-2 py-0.5 font-mono text-[11px] font-bold tabular-nums text-white shadow-md">
+                      <span className="pointer-events-none absolute right-2 top-1 rounded-md bg-slate-900 px-2 py-0.5 text-[11px] font-bold tabular-nums text-white shadow-md">
                         {fmtTime(renderedStart)}
                       </span>
                     )}
@@ -821,7 +821,7 @@ export function TodayView({
                 >
                   <div className="relative border-t-2 border-blue-600 dark:border-blue-400">
                     <span className="absolute -left-1.5 -top-1.5 size-2.5 rounded-full bg-blue-600 dark:bg-blue-400" />
-                    <span className="absolute -top-2.5 right-0 rounded-md bg-blue-600 px-1.5 py-0.5 font-mono text-[10px] font-semibold tabular-nums text-white dark:bg-blue-500">
+                    <span className="absolute -top-2.5 right-0 rounded-md bg-blue-600 px-1.5 py-0.5 text-[10px] font-semibold tabular-nums text-white dark:bg-blue-500">
                       {fmtTime(nowMin)}
                     </span>
                   </div>
@@ -871,7 +871,7 @@ function DayRangeEditor({
           setDraftEnd(fmtTime(end));
           setOpen((v) => !v);
         }}
-        className="flex min-h-[38px] items-center gap-1.5 rounded-lg bg-slate-100 px-3 font-mono text-xs font-medium tabular-nums text-slate-700 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-200"
+        className="flex min-h-[38px] items-center gap-1.5 rounded-lg bg-slate-100 px-3 text-xs font-medium tabular-nums text-slate-700 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-200"
         aria-expanded={open}
       >
         <Clock className="size-3.5" />
@@ -904,7 +904,7 @@ function DayRangeEditor({
                 step={300}
                 value={draftStart}
                 onChange={(e) => setDraftStart(e.target.value)}
-                className="mt-1 w-full rounded-lg border border-slate-200 bg-slate-50 px-2 py-1.5 font-mono text-xs dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+                className="mt-1 w-full rounded-lg border border-slate-200 bg-slate-50 px-2 py-1.5 text-xs tabular-nums dark:border-slate-700 dark:bg-slate-800 dark:text-white"
               />
             </label>
             <label className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
@@ -914,7 +914,7 @@ function DayRangeEditor({
                 step={300}
                 value={draftEnd}
                 onChange={(e) => setDraftEnd(e.target.value)}
-                className="mt-1 w-full rounded-lg border border-slate-200 bg-slate-50 px-2 py-1.5 font-mono text-xs dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+                className="mt-1 w-full rounded-lg border border-slate-200 bg-slate-50 px-2 py-1.5 text-xs tabular-nums dark:border-slate-700 dark:bg-slate-800 dark:text-white"
               />
             </label>
           </div>

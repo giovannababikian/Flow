@@ -36,7 +36,7 @@ export function BottomNav({ screen, onNavigate, pendingBulletsCount }: BottomNav
               <div className="relative">
                 <Icon className="size-5" strokeWidth={active ? 2.25 : 1.8} />
                 {tab.id === 'today' && pendingBulletsCount > 0 && (
-                  <span className="absolute -right-2.5 -top-1 font-mono text-[10px] font-bold tabular-nums text-blue-600 dark:text-blue-400">
+                  <span className="absolute -right-2.5 -top-1 text-[10px] font-bold tabular-nums text-blue-600 dark:text-blue-400">
                     {pendingBulletsCount > 9 ? '9+' : pendingBulletsCount}
                   </span>
                 )}
