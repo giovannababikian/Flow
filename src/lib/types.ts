@@ -97,4 +97,15 @@ export interface CloudBackupMeta {
   };
 }
 
+export interface CalendarEventItem {
+  id: string;
+  title: string;
+  dateKey: string; // YYYY-MM-DD
+  startMinutes: number; // minutes from 00:00 on dateKey
+  durationMinutes: number;
+  allDay: boolean;
+  location?: string;
+  htmlLink?: string;
+}
+
 export type SyncStatus = 'synced' | 'syncing' | 'offline' | 'pending' | 'error';

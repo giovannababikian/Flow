@@ -1,3 +1,4 @@
+import type { User } from 'firebase/auth';
 import { AnimatePresence, MotionConfig, motion } from 'motion/react';
 import { Pause, Play, Timer as TimerIcon, WifiOff } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -8,6 +9,13 @@ import { SyncBackupSheet } from './components/SyncBackupSheet.tsx';
 import { TodayView } from './components/TodayView.tsx';
 import { TopBar } from './components/TopBar.tsx';
 import { addDays, dateKey, fmtCountdown, uid } from './lib/dateUtils.ts';
+import {
+  clearCachedCalendarToken,
+  connectGoogleCalendar,
+  disconnectGoogleCalendar,
+  fetchCalendarEventsForDate,
+  initCalendarAuth,
+} from './lib/googleCalendar.ts';
 import {
   getStoredTheme,
   getWorkspaceId,
@@ -35,6 +43,7 @@ import type {
   Block,
   BulletItem,
   BulletType,
+  CalendarEventItem,
   CloudBackupMeta,
   HabitColor,
   PlannerState,
@@ -55,6 +64,15 @@ export default function App() {
   const [lastCloudSyncAt, setLastCloudSyncAt] = useState<number | null>(() => getInitialLastSync());
   const [connectedClients, setConnectedClients] = useState(1);
   const [backups, setBackups] = useState<CloudBackupMeta[]>([]);
+
+  // Google Calendar (read-only anchors + Focus free-window, in-memory token only)
+  const [calendarUser, setCalendarUser] = useState<User | null>(null);
+  const [calendarToken, setCalendarToken] = useState<string | null>(null);
+  const [calendarLoading, setCalendarLoading] = useState(false);
+  const [calendarError, setCalendarError] = useState<string | null>(null);
+  const [calendarEventsByDate, setCalendarEventsByDate] = useState<
+    Record<string, CalendarEventItem[]>
+  >({});
 
   // Modals / Sheets
   const [editorState, setEditorState] = useState<{
@@ -86,6 +104,55 @@ export default function App() {
     else root.classList.remove('dark');
     setStoredTheme(theme);
   }, [theme]);
+
+  // Google Calendar Auth listener
+  useEffect(() => {
+    return initCalendarAuth(
+      (user, token) => {
+        setCalendarUser(user);
+        setCalendarToken(token);
+        setCalendarError(null);
+      },
+      (user) => {
+        setCalendarUser(user);
+        setCalendarToken(null);
+      }
+    );
+  }, []);
+
+  const loadCalendarForDate = useCallback(
+    async (targetDate: Date, tokenOverride?: string) => {
+      const activeToken = tokenOverride ?? calendarToken;
+      if (!activeToken || !navigator.onLine) return;
+      const key = dateKey(targetDate);
+      setCalendarLoading(true);
+      setCalendarError(null);
+      try {
+        const events = await fetchCalendarEventsForDate(targetDate, activeToken);
+        setCalendarEventsByDate((prev) => ({ ...prev, [key]: events }));
+      } catch (err) {
+        const errorObj = err as Error & { code?: string };
+        if (errorObj.code === 'AUTH_EXPIRED') {
+          clearCachedCalendarToken();
+          setCalendarToken(null);
+        }
+        setCalendarError(errorObj.message || 'Erro ao carregar Google Calendar.');
+      } finally {
+        setCalendarLoading(false);
+      }
+    },
+    [calendarToken]
+  );
+
+  // Hydrate events when token, online status, or displayDate changes
+  useEffect(() => {
+    if (!calendarToken || !isOnline) return;
+    void loadCalendarForDate(displayDate);
+    const today = new Date();
+    if (dateKey(displayDate) !== dateKey(today)) {
+      void loadCalendarForDate(today);
+    }
+  }, [calendarToken, isOnline, displayDate, loadCalendarForDate]);
 
   // Hydrate from IndexedDB if fresher
   useEffect(() => {
@@ -597,11 +664,68 @@ export default function App() {
     setState(imported);
   };
 
+  // Google Calendar handlers
+  const handleConnectCalendar = async () => {
+    setCalendarLoading(true);
+    setCalendarError(null);
+    try {
+      const { user, accessToken } = await connectGoogleCalendar();
+      setCalendarUser(user);
+      setCalendarToken(accessToken);
+      await loadCalendarForDate(displayDate, accessToken);
+      const today = new Date();
+      if (dateKey(displayDate) !== dateKey(today)) {
+        await loadCalendarForDate(today, accessToken);
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Não foi possível conectar ao Google Calendar.';
+      if (!msg.includes('popup-closed-by-user')) {
+        setCalendarError(msg);
+      }
+    } finally {
+      setCalendarLoading(false);
+    }
+  };
+
+  const handleDisconnectCalendar = async () => {
+    await disconnectGoogleCalendar();
+    setCalendarUser(null);
+    setCalendarToken(null);
+    setCalendarEventsByDate({});
+    setCalendarError(null);
+  };
+
+  const handleCreateBulletFromEvent = (ev: CalendarEventItem) => {
+    const ts = Date.now();
+    mutateState((s) => ({
+      ...s,
+      bullets: [
+        ...s.bullets,
+        {
+          id: `bul-${uid()}`,
+          dateKey: ev.dateKey,
+          type: 'event',
+          color: 'cyan',
+          text: ev.title.slice(0, 280),
+          timeMinutes: ev.allDay ? undefined : ev.startMinutes,
+          durationMinutes: ev.allDay ? undefined : ev.durationMinutes,
+          done: false,
+          order: s.bullets.length,
+          createdAt: ts,
+          updatedAt: ts,
+        },
+      ],
+    }));
+  };
+
   const syncStatus = resolveSyncStatus(isOnline, isSyncing, syncError);
+  const calendarConnected = Boolean(calendarToken);
+  const displayCalendarEvents = calendarEventsByDate[activeDateKey] ?? [];
+  const todayCalendarEvents = calendarEventsByDate[dateKey(now)] ?? [];
 
   return (
     <MotionConfig reducedMotion="user">
-      <div className="min-h-screen overflow-x-hidden bg-[#F6F7F9] text-slate-900 pb-24 md:pb-12 dark:bg-[#0B0F17] dark:text-slate-100">
+      <div className="min-h-screen overflow-x-hidden bg-white text-slate-950 pb-24 md:pb-12 dark:bg-[#090B0F] dark:text-slate-100">
         <TopBar
           screen={screen}
           onNavigate={setScreen}
@@ -622,7 +746,7 @@ export default function App() {
           </div>
         )}
 
-        <main className="mx-auto max-w-7xl px-3 pt-4 sm:px-6 sm:pt-6">
+        <main className="mx-auto max-w-6xl px-4 pt-4 sm:px-6 sm:pt-6">
           <AnimatePresence mode="wait">
             {screen === 'today' && (
               <motion.div
@@ -655,6 +779,13 @@ export default function App() {
                   onDeleteBullet={handleDeleteBullet}
                   onScheduleBullet={handleScheduleBullet}
                   onStartFocus={handleStartFocus}
+                  calendarEvents={displayCalendarEvents}
+                  calendarConnected={calendarConnected}
+                  calendarLoading={calendarLoading}
+                  calendarError={calendarError}
+                  onConnectCalendar={handleConnectCalendar}
+                  onRefreshCalendar={() => void loadCalendarForDate(displayDate)}
+                  onCreateBulletFromEvent={handleCreateBulletFromEvent}
                 />
               </motion.div>
             )}
@@ -670,6 +801,7 @@ export default function App() {
                 <FocusView
                   state={state}
                   displayDate={displayDate}
+                  now={now}
                   timer={timer}
                   onSetPreset={(minutes, label) =>
                     setTimer({
@@ -706,6 +838,9 @@ export default function App() {
                   onOpenNewHabit={() =>
                     setEditorState({ block: null, start: 9 * 60, initialTab: 'habit' })
                   }
+                  todayCalendarEvents={todayCalendarEvents}
+                  calendarConnected={calendarConnected}
+                  onConnectCalendar={handleConnectCalendar}
                 />
               </motion.div>
             )}
@@ -782,6 +917,10 @@ export default function App() {
               onManualBackup={handleManualBackup}
               onRestoreBackup={handleRestoreBackup}
               onImportState={handleImportState}
+              calendarConnected={calendarConnected}
+              calendarEmail={calendarUser?.email ?? null}
+              onConnectCalendar={handleConnectCalendar}
+              onDisconnectCalendar={() => void handleDisconnectCalendar()}
               onClose={() => setSyncSheetOpen(false)}
             />
           )}
