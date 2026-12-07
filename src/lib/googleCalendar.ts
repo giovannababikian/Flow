@@ -1,70 +1,217 @@
-import { getApp, getApps, initializeApp } from 'firebase/app';
-import {
-  getAuth,
-  GoogleAuthProvider,
-  onAuthStateChanged,
-  signInWithPopup,
-  type User,
-} from 'firebase/auth';
 import firebaseConfig from '../../firebase-applet-config.json';
 import { dateKey } from './dateUtils.ts';
 import type { CalendarEventItem } from './types.ts';
 
 export const SCOPES = ['https://www.googleapis.com/auth/calendar.events.readonly'];
 
-const app = getApps().length > 0 ? getApp() : initializeApp(firebaseConfig);
-const auth = getAuth(app);
+const GIS_SCRIPT_SRC = 'https://accounts.google.com/gsi/client';
 
-const provider = new GoogleAuthProvider();
-for (const scope of SCOPES) {
-  provider.addScope(scope);
-}
-provider.setCustomParameters({ prompt: 'select_account' });
-
-let isSigningIn = false;
-let cachedAccessToken: string | null = null;
-
-export function initCalendarAuth(
-  onAuthSuccess?: (user: User, token: string) => void,
-  onAuthFailure?: (user: User | null) => void
-) {
-  return onAuthStateChanged(auth, (user) => {
-    if (user) {
-      if (cachedAccessToken) {
-        onAuthSuccess?.(user, cachedAccessToken);
-      } else if (!isSigningIn) {
-        cachedAccessToken = null;
-        onAuthFailure?.(user);
-      }
-    } else {
-      cachedAccessToken = null;
-      onAuthFailure?.(null);
-    }
-  });
+interface GisTokenResponse {
+  access_token?: string;
+  expires_in?: number | string;
+  scope?: string;
+  error?: string;
+  error_description?: string;
 }
 
-export async function connectGoogleCalendar(): Promise<{ user: User; accessToken: string }> {
-  try {
-    isSigningIn = true;
-    const result = await signInWithPopup(auth, provider);
-    const credential = GoogleAuthProvider.credentialFromResult(result);
-    if (!credential?.accessToken) {
-      throw new Error('Não foi possível obter acesso ao Google Calendar.');
-    }
-    cachedAccessToken = credential.accessToken;
-    return { user: result.user, accessToken: cachedAccessToken };
-  } finally {
-    isSigningIn = false;
+interface GisError {
+  type: 'popup_failed_to_open' | 'popup_closed' | 'unknown';
+  message?: string;
+}
+
+interface GisTokenClient {
+  requestAccessToken: (overrideConfig?: { prompt?: string; hint?: string }) => void;
+}
+
+declare global {
+  interface Window {
+    google?: {
+      accounts?: {
+        oauth2?: {
+          initTokenClient: (config: {
+            client_id: string;
+            scope: string;
+            callback: (response: GisTokenResponse) => void;
+            error_callback?: (error: GisError) => void;
+          }) => GisTokenClient;
+          revoke: (token: string, done?: () => void) => void;
+        };
+      };
+    };
   }
 }
 
-export async function disconnectGoogleCalendar(): Promise<void> {
-  cachedAccessToken = null;
-  await auth.signOut();
+// Strictly in-memory OAuth access token cache (never persisted to localStorage/sessionStorage)
+let cachedAccessToken: string | null = null;
+let cachedExpiresAt = 0;
+let gisLoadPromise: Promise<void> | null = null;
+
+function isGisReady(): boolean {
+  return Boolean(typeof window !== 'undefined' && window.google?.accounts?.oauth2?.initTokenClient);
+}
+
+function ensureGisLoaded(): Promise<void> {
+  if (isGisReady()) return Promise.resolve();
+  if (gisLoadPromise) return gisLoadPromise;
+
+  gisLoadPromise = new Promise<void>((resolve, reject) => {
+    const existing = document.querySelector<HTMLScriptElement>(
+      `script[src="${GIS_SCRIPT_SRC}"]`
+    );
+
+    const startedAt = Date.now();
+    const pollForGlobal = () => {
+      if (isGisReady()) {
+        resolve();
+        return;
+      }
+      if (Date.now() - startedAt > 10_000) {
+        gisLoadPromise = null;
+        reject(new Error('Tempo esgotado ao carregar o serviço de login do Google.'));
+        return;
+      }
+      window.setTimeout(pollForGlobal, 60);
+    };
+
+    if (existing) {
+      existing.addEventListener('load', pollForGlobal, { once: true });
+      existing.addEventListener(
+        'error',
+        () => {
+          gisLoadPromise = null;
+          reject(new Error('Falha ao carregar o serviço de login do Google.'));
+        },
+        { once: true }
+      );
+      pollForGlobal();
+      return;
+    }
+
+    const script = document.createElement('script');
+    script.src = GIS_SCRIPT_SRC;
+    script.async = true;
+    script.defer = true;
+    script.onload = pollForGlobal;
+    script.onerror = () => {
+      gisLoadPromise = null;
+      reject(new Error('Falha ao carregar o serviço de login do Google.'));
+    };
+    document.head.appendChild(script);
+  });
+
+  return gisLoadPromise;
+}
+
+export function getCachedCalendarToken(): string | null {
+  if (!cachedAccessToken) return null;
+  if (cachedExpiresAt > 0 && Date.now() >= cachedExpiresAt - 15_000) {
+    cachedAccessToken = null;
+    cachedExpiresAt = 0;
+    return null;
+  }
+  return cachedAccessToken;
 }
 
 export function clearCachedCalendarToken(): void {
   cachedAccessToken = null;
+  cachedExpiresAt = 0;
+}
+
+function makeNamedError(message: string, code: string): Error & { code: string } {
+  const err = new Error(message) as Error & { code: string };
+  err.code = code;
+  return err;
+}
+
+function requestGisTokenSync(): Promise<{ accessToken: string }> {
+  const clientId = firebaseConfig.oAuthClientId;
+  const oauth2 = window.google?.accounts?.oauth2;
+
+  if (!clientId) {
+    return Promise.reject(new Error('Cliente OAuth do Google Calendar não configurado.'));
+  }
+  if (!oauth2?.initTokenClient) {
+    return Promise.reject(new Error('Serviço de autenticação do Google indisponível no momento.'));
+  }
+
+  return new Promise<{ accessToken: string }>((resolve, reject) => {
+    let settled = false;
+
+    const client = oauth2.initTokenClient({
+      client_id: clientId,
+      scope: SCOPES.join(' '),
+      callback: (response) => {
+        if (settled) return;
+        settled = true;
+
+        if (response.error) {
+          if (response.error === 'access_denied') {
+            reject(makeNamedError('Permissão ao Google Calendar cancelada.', 'POPUP_CLOSED'));
+            return;
+          }
+          reject(
+            new Error(
+              response.error_description || 'Não foi possível autorizar o acesso ao Google Calendar.'
+            )
+          );
+          return;
+        }
+
+        if (!response.access_token) {
+          reject(new Error('Não foi possível obter acesso ao Google Calendar.'));
+          return;
+        }
+
+        const expiresSec = Number(response.expires_in ?? 3600);
+        cachedAccessToken = response.access_token;
+        cachedExpiresAt = Date.now() + (Number.isFinite(expiresSec) ? expiresSec : 3600) * 1000;
+        resolve({ accessToken: cachedAccessToken });
+      },
+      error_callback: (err) => {
+        if (settled) return;
+        settled = true;
+
+        if (err.type === 'popup_closed') {
+          reject(makeNamedError('Login cancelado.', 'POPUP_CLOSED'));
+          return;
+        }
+        if (err.type === 'popup_failed_to_open') {
+          reject(
+            new Error('Pop-up bloqueado pelo navegador. Permita pop-ups para conectar ao Google Calendar.')
+          );
+          return;
+        }
+        reject(new Error(err.message || 'Não foi possível abrir o login do Google.'));
+      },
+    });
+
+    // Must be called synchronously when GIS is ready so popup blockers allow the window
+    client.requestAccessToken({ prompt: 'select_account' });
+  });
+}
+
+export async function connectGoogleCalendar(): Promise<{ accessToken: string }> {
+  if (typeof navigator !== 'undefined' && !navigator.onLine) {
+    throw new Error('Conecte-se à internet para vincular o Google Calendar.');
+  }
+
+  if (isGisReady()) {
+    return requestGisTokenSync();
+  }
+
+  await ensureGisLoaded();
+  return requestGisTokenSync();
+}
+
+export async function disconnectGoogleCalendar(): Promise<void> {
+  const tokenToRevoke = cachedAccessToken;
+  clearCachedCalendarToken();
+
+  if (tokenToRevoke && window.google?.accounts?.oauth2?.revoke) {
+    await new Promise<void>((resolve) => {
+      window.google!.accounts!.oauth2!.revoke(tokenToRevoke, () => resolve());
+    });
+  }
 }
 
 interface GoogleCalendarApiEvent {
@@ -84,13 +231,19 @@ interface GoogleCalendarApiEvent {
 }
 
 interface GoogleCalendarListResponse {
+  summary?: string;
   items?: GoogleCalendarApiEvent[];
 }
 
 export async function fetchCalendarEventsForDate(
   targetDate: Date,
   accessToken: string
-): Promise<CalendarEventItem[]> {
+): Promise<{ events: CalendarEventItem[]; calendarLabel: string | null }> {
+  if (cachedExpiresAt > 0 && Date.now() >= cachedExpiresAt - 15_000) {
+    clearCachedCalendarToken();
+    throw makeNamedError('Sessão do Google Calendar expirada. Reconecte para atualizar.', 'AUTH_EXPIRED');
+  }
+
   const dayStart = new Date(
     targetDate.getFullYear(),
     targetDate.getMonth(),
@@ -129,10 +282,11 @@ export async function fetchCalendarEventsForDate(
   );
 
   if (res.status === 401 || res.status === 403) {
-    cachedAccessToken = null;
-    const err = new Error('Sessão do Google Calendar expirada. Reconecte para atualizar.');
-    (err as Error & { code?: string }).code = 'AUTH_EXPIRED';
-    throw err;
+    clearCachedCalendarToken();
+    throw makeNamedError(
+      'Sessão do Google Calendar expirada. Reconecte para atualizar.',
+      'AUTH_EXPIRED'
+    );
   }
 
   if (!res.ok) {
@@ -191,5 +345,10 @@ export async function fetchCalendarEventsForDate(
     }
   }
 
-  return events.sort((a, b) => Number(b.allDay) - Number(a.allDay) || a.startMinutes - b.startMinutes);
+  const sorted = events.sort(
+    (a, b) => Number(b.allDay) - Number(a.allDay) || a.startMinutes - b.startMinutes
+  );
+  const calendarLabel = data.summary?.trim() || null;
+
+  return { events: sorted, calendarLabel };
 }

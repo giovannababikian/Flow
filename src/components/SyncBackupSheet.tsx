@@ -33,6 +33,8 @@ interface SyncBackupSheetProps {
   onImportState: (imported: PlannerState) => void;
   calendarConnected: boolean;
   calendarEmail: string | null;
+  calendarLoading?: boolean;
+  calendarError?: string | null;
   onConnectCalendar: () => void;
   onDisconnectCalendar: () => void;
   onClose: () => void;
@@ -51,6 +53,8 @@ export function SyncBackupSheet({
   onImportState,
   calendarConnected,
   calendarEmail,
+  calendarLoading = false,
+  calendarError = null,
   onConnectCalendar,
   onDisconnectCalendar,
   onClose,
@@ -239,29 +243,39 @@ export function SyncBackupSheet({
         </div>
 
         {/* Google Calendar Link */}
-        <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200/80 bg-slate-50/70 p-3.5 dark:border-slate-800 dark:bg-slate-800/40">
-          <div className="flex min-w-0 items-center gap-2.5">
-            <Calendar className="size-4 shrink-0 text-blue-600 dark:text-blue-400" />
-            <div className="min-w-0 text-xs">
-              <p className="font-semibold text-slate-900 dark:text-white">Google Calendar</p>
-              <p className="truncate text-slate-500 dark:text-slate-400">
-                {calendarConnected
-                  ? calendarEmail || 'Conectado (somente leitura)'
-                  : 'Exiba compromissos na linha do tempo e janelas livres no Foco'}
-              </p>
+        <div className="mt-4 space-y-2 rounded-xl border border-slate-200/80 bg-slate-50/70 p-3.5 dark:border-slate-800 dark:bg-slate-800/40">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex min-w-0 items-center gap-2.5">
+              <Calendar className="size-4 shrink-0 text-blue-600 dark:text-blue-400" />
+              <div className="min-w-0 text-xs">
+                <p className="font-semibold text-slate-900 dark:text-white">Google Calendar</p>
+                <p className="truncate text-slate-500 dark:text-slate-400">
+                  {calendarConnected
+                    ? calendarEmail || 'Conectado (somente leitura)'
+                    : 'Exiba compromissos na linha do tempo e janelas livres no Foco'}
+                </p>
+              </div>
             </div>
+            {calendarConnected ? (
+              <button
+                type="button"
+                onClick={onDisconnectCalendar}
+                className="flex min-h-[36px] shrink-0 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
+              >
+                <LogOut className="size-3.5" />
+                <span>Desconectar</span>
+              </button>
+            ) : (
+              <GoogleSignInButton
+                compact
+                label="Conectar"
+                onClick={onConnectCalendar}
+                disabled={calendarLoading}
+              />
+            )}
           </div>
-          {calendarConnected ? (
-            <button
-              type="button"
-              onClick={onDisconnectCalendar}
-              className="flex min-h-[36px] shrink-0 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
-            >
-              <LogOut className="size-3.5" />
-              <span>Desconectar</span>
-            </button>
-          ) : (
-            <GoogleSignInButton compact label="Conectar" onClick={onConnectCalendar} />
+          {calendarError && (
+            <p className="text-xs text-amber-700 dark:text-amber-300">{calendarError}</p>
           )}
         </div>
 

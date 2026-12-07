@@ -41,6 +41,8 @@ interface FocusViewProps {
   onOpenNewHabit: () => void;
   todayCalendarEvents: CalendarEventItem[];
   calendarConnected: boolean;
+  calendarLoading?: boolean;
+  calendarError?: string | null;
   onConnectCalendar: () => void;
 }
 
@@ -61,6 +63,8 @@ export function FocusView({
   onOpenNewHabit,
   todayCalendarEvents,
   calendarConnected,
+  calendarLoading = false,
+  calendarError = null,
   onConnectCalendar,
 }: FocusViewProps) {
   const [creatingTimer, setCreatingTimer] = useState(false);
@@ -385,11 +389,21 @@ export function FocusView({
               </div>
             )
           ) : (
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="text-xs text-slate-400 dark:text-slate-500">
-                Conecte o Google Calendar para usar janelas livres
-              </span>
-              <GoogleSignInButton compact label="Conectar" onClick={onConnectCalendar} />
+            <div className="space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-xs text-slate-400 dark:text-slate-500">
+                  Conecte o Google Calendar para usar janelas livres
+                </span>
+                <GoogleSignInButton
+                  compact
+                  label="Conectar"
+                  onClick={onConnectCalendar}
+                  disabled={calendarLoading}
+                />
+              </div>
+              {calendarError && (
+                <p className="text-xs text-amber-700 dark:text-amber-300">{calendarError}</p>
+              )}
             </div>
           )}
         </div>

@@ -1,4 +1,3 @@
-import type { User } from 'firebase/auth';
 import { AnimatePresence, MotionConfig, motion } from 'motion/react';
 import { Pause, Play, Timer as TimerIcon, WifiOff } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -14,7 +13,7 @@ import {
   connectGoogleCalendar,
   disconnectGoogleCalendar,
   fetchCalendarEventsForDate,
-  initCalendarAuth,
+  getCachedCalendarToken,
 } from './lib/googleCalendar.ts';
 import {
   getStoredTheme,
@@ -66,8 +65,8 @@ export default function App() {
   const [backups, setBackups] = useState<CloudBackupMeta[]>([]);
 
   // Google Calendar (read-only anchors + Focus free-window, in-memory token only)
-  const [calendarUser, setCalendarUser] = useState<User | null>(null);
-  const [calendarToken, setCalendarToken] = useState<string | null>(null);
+  const [calendarEmail, setCalendarEmail] = useState<string | null>(null);
+  const [calendarToken, setCalendarToken] = useState<string | null>(() => getCachedCalendarToken());
   const [calendarLoading, setCalendarLoading] = useState(false);
   const [calendarError, setCalendarError] = useState<string | null>(null);
   const [calendarEventsByDate, setCalendarEventsByDate] = useState<
@@ -105,21 +104,6 @@ export default function App() {
     setStoredTheme(theme);
   }, [theme]);
 
-  // Google Calendar Auth listener
-  useEffect(() => {
-    return initCalendarAuth(
-      (user, token) => {
-        setCalendarUser(user);
-        setCalendarToken(token);
-        setCalendarError(null);
-      },
-      (user) => {
-        setCalendarUser(user);
-        setCalendarToken(null);
-      }
-    );
-  }, []);
-
   const loadCalendarForDate = useCallback(
     async (targetDate: Date, tokenOverride?: string) => {
       const activeToken = tokenOverride ?? calendarToken;
@@ -128,8 +112,11 @@ export default function App() {
       setCalendarLoading(true);
       setCalendarError(null);
       try {
-        const events = await fetchCalendarEventsForDate(targetDate, activeToken);
+        const { events, calendarLabel } = await fetchCalendarEventsForDate(targetDate, activeToken);
         setCalendarEventsByDate((prev) => ({ ...prev, [key]: events }));
+        if (calendarLabel) {
+          setCalendarEmail(calendarLabel);
+        }
       } catch (err) {
         const errorObj = err as Error & { code?: string };
         if (errorObj.code === 'AUTH_EXPIRED') {
@@ -669,8 +656,7 @@ export default function App() {
     setCalendarLoading(true);
     setCalendarError(null);
     try {
-      const { user, accessToken } = await connectGoogleCalendar();
-      setCalendarUser(user);
+      const { accessToken } = await connectGoogleCalendar();
       setCalendarToken(accessToken);
       await loadCalendarForDate(displayDate, accessToken);
       const today = new Date();
@@ -678,9 +664,9 @@ export default function App() {
         await loadCalendarForDate(today, accessToken);
       }
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Não foi possível conectar ao Google Calendar.';
-      if (!msg.includes('popup-closed-by-user')) {
-        setCalendarError(msg);
+      const errorObj = err as Error & { code?: string };
+      if (errorObj.code !== 'POPUP_CLOSED') {
+        setCalendarError(errorObj.message || 'Não foi possível conectar ao Google Calendar.');
       }
     } finally {
       setCalendarLoading(false);
@@ -689,7 +675,7 @@ export default function App() {
 
   const handleDisconnectCalendar = async () => {
     await disconnectGoogleCalendar();
-    setCalendarUser(null);
+    setCalendarEmail(null);
     setCalendarToken(null);
     setCalendarEventsByDate({});
     setCalendarError(null);
@@ -840,6 +826,8 @@ export default function App() {
                   }
                   todayCalendarEvents={todayCalendarEvents}
                   calendarConnected={calendarConnected}
+                  calendarLoading={calendarLoading}
+                  calendarError={calendarError}
                   onConnectCalendar={handleConnectCalendar}
                 />
               </motion.div>
@@ -918,7 +906,9 @@ export default function App() {
               onRestoreBackup={handleRestoreBackup}
               onImportState={handleImportState}
               calendarConnected={calendarConnected}
-              calendarEmail={calendarUser?.email ?? null}
+              calendarEmail={calendarEmail}
+              calendarLoading={calendarLoading}
+              calendarError={calendarError}
               onConnectCalendar={handleConnectCalendar}
               onDisconnectCalendar={() => void handleDisconnectCalendar()}
               onClose={() => setSyncSheetOpen(false)}
