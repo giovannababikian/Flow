@@ -105,11 +105,14 @@ export default function App() {
   }, [theme]);
 
   const loadCalendarForDate = useCallback(
-    async (targetDate: Date, tokenOverride?: string) => {
+    async (targetDate: Date, tokenOverride?: string, options?: { silent?: boolean }) => {
       const activeToken = tokenOverride ?? calendarToken;
       if (!activeToken || !navigator.onLine) return;
       const key = dateKey(targetDate);
-      setCalendarLoading(true);
+      const silent = options?.silent ?? false;
+      if (!silent) {
+        setCalendarLoading(true);
+      }
       setCalendarError(null);
       try {
         const { events, calendarLabel } = await fetchCalendarEventsForDate(targetDate, activeToken);
@@ -125,20 +128,47 @@ export default function App() {
         }
         setCalendarError(errorObj.message || 'Erro ao carregar Google Calendar.');
       } finally {
-        setCalendarLoading(false);
+        if (!silent) {
+          setCalendarLoading(false);
+        }
       }
     },
     [calendarToken]
   );
 
-  // Hydrate events when token, online status, or displayDate changes
+  // Hydrate events when token, online status, or displayDate changes + auto-sync on focus, visibility & 30s interval
   useEffect(() => {
     if (!calendarToken || !isOnline) return;
-    void loadCalendarForDate(displayDate);
-    const today = new Date();
-    if (dateKey(displayDate) !== dateKey(today)) {
-      void loadCalendarForDate(today);
-    }
+
+    const syncActiveDates = (silent: boolean) => {
+      void loadCalendarForDate(displayDate, undefined, { silent });
+      const today = new Date();
+      if (dateKey(displayDate) !== dateKey(today)) {
+        void loadCalendarForDate(today, undefined, { silent });
+      }
+    };
+
+    syncActiveDates(false);
+
+    const handleVisibilityOrFocus = () => {
+      if (document.visibilityState === 'visible') {
+        syncActiveDates(true);
+      }
+    };
+
+    window.addEventListener('focus', handleVisibilityOrFocus);
+    document.addEventListener('visibilitychange', handleVisibilityOrFocus);
+    const pollId = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        syncActiveDates(true);
+      }
+    }, 30_000);
+
+    return () => {
+      window.removeEventListener('focus', handleVisibilityOrFocus);
+      document.removeEventListener('visibilitychange', handleVisibilityOrFocus);
+      window.clearInterval(pollId);
+    };
   }, [calendarToken, isOnline, displayDate, loadCalendarForDate]);
 
   // Hydrate from IndexedDB if fresher

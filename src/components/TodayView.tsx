@@ -742,7 +742,7 @@ export function TodayView({
             )}
 
             {allDayCalendarEvents.length > 0 && (
-              <div className="mb-3 flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-slate-100 pb-2.5 text-xs text-slate-500 dark:border-slate-800 dark:text-slate-400">
+              <div className="mb-3 flex flex-wrap items-center gap-x-2.5 gap-y-1 border-b border-slate-100 pb-2.5 text-xs text-slate-500 dark:border-slate-800 dark:text-slate-400">
                 <span className="inline-flex items-center gap-1 text-slate-400 dark:text-slate-500">
                   <Calendar className="size-3.5" />
                   Dia inteiro:
@@ -754,10 +754,10 @@ export function TodayView({
                     onClick={() =>
                       setSelectedCalEventId((cur) => (cur === ev.id ? null : ev.id))
                     }
-                    className={`truncate font-medium transition-colors hover:text-slate-950 dark:hover:text-white ${
+                    className={`truncate rounded-md px-2 py-0.5 font-medium transition-colors ${
                       selectedCalEventId === ev.id
-                        ? 'text-blue-600 underline dark:text-blue-400'
-                        : 'text-slate-700 dark:text-slate-200'
+                        ? 'bg-slate-200 text-slate-800 dark:bg-slate-700 dark:text-slate-100'
+                        : 'bg-slate-100 text-slate-500 hover:bg-slate-200/80 hover:text-slate-700 dark:bg-slate-800/70 dark:text-slate-400 dark:hover:text-slate-200'
                     }`}
                   >
                     {ev.title}
@@ -767,18 +767,18 @@ export function TodayView({
             )}
 
             {selectedCalendarEvent && (
-              <div className="mb-4 flex flex-col gap-2.5 rounded-xl border border-slate-200/80 bg-slate-50/70 p-3 dark:border-slate-800 dark:bg-slate-900/70">
+              <div className="mb-4 flex flex-col gap-2.5 rounded-xl border border-slate-200/80 bg-slate-100/80 p-3 dark:border-slate-800 dark:bg-slate-800/60">
                 <div className="flex items-start justify-between gap-2">
                   <div className="min-w-0">
                     <p className="text-[11px] font-medium tabular-nums text-slate-500 dark:text-slate-400">
                       {selectedCalendarEvent.allDay
-                        ? 'Google Calendar · Dia inteiro'
+                        ? 'Google Calendar · Dia inteiro · Somente leitura'
                         : `Google Calendar · ${fmtTime(selectedCalendarEvent.startMinutes)}–${fmtTime(
                             selectedCalendarEvent.startMinutes +
                               selectedCalendarEvent.durationMinutes
-                          )}`}
+                          )} · Somente leitura`}
                     </p>
-                    <p className="mt-0.5 truncate font-display text-sm font-semibold text-slate-950 dark:text-white">
+                    <p className="mt-0.5 truncate font-display text-sm font-semibold text-slate-800 dark:text-slate-100">
                       {selectedCalendarEvent.title}
                     </p>
                     {selectedCalendarEvent.location && (
@@ -790,7 +790,7 @@ export function TodayView({
                   <button
                     type="button"
                     onClick={() => setSelectedCalEventId(null)}
-                    className="grid size-8 shrink-0 place-items-center rounded-lg text-slate-400 hover:bg-slate-200/60 hover:text-slate-700 dark:hover:bg-slate-800"
+                    className="grid size-8 shrink-0 place-items-center rounded-lg text-slate-400 hover:bg-slate-200/70 hover:text-slate-700 dark:hover:bg-slate-700"
                     aria-label="Fechar"
                   >
                     <X className="size-3.5" />
@@ -890,7 +890,7 @@ export function TodayView({
                 );
               })}
 
-              {/* Read-only Google Calendar occupied anchors */}
+              {/* Read-only light-gray Google Calendar background anchors */}
               {visibleCalendarEvents.map((ev) => {
                 const clampedStart = Math.max(state.dayRange.start, ev.startMinutes);
                 const clampedEnd = Math.min(
@@ -906,21 +906,22 @@ export function TodayView({
                     onClick={() =>
                       setSelectedCalEventId((cur) => (cur === ev.id ? null : ev.id))
                     }
-                    className={`absolute left-2 right-0 z-[5] flex items-center justify-between gap-2 overflow-hidden rounded-xl border border-dashed px-3 text-left transition-colors sm:left-3 ${
+                    className={`absolute left-2 right-0 z-[5] flex items-center justify-between gap-2 overflow-hidden rounded-xl border px-3 text-left transition-colors sm:left-3 ${
                       isSelected
-                        ? 'border-blue-500 bg-blue-50/70 text-slate-950 dark:border-blue-400 dark:bg-blue-950/30 dark:text-white'
-                        : 'border-slate-300/80 bg-slate-50/90 text-slate-600 hover:bg-slate-100 dark:border-slate-800 dark:bg-slate-900/60 dark:text-slate-300 dark:hover:bg-slate-800/70'
+                        ? 'border-slate-400 bg-slate-200/90 text-slate-800 dark:border-slate-600 dark:bg-slate-800/80 dark:text-slate-100'
+                        : 'border-slate-200/90 bg-slate-100/85 text-slate-500 hover:bg-slate-200/60 dark:border-slate-800/90 dark:bg-slate-800/45 dark:text-slate-400 dark:hover:bg-slate-800/70'
                     }`}
                     style={{
                       top: `${((clampedStart - state.dayRange.start) / rangeSpan) * 100}%`,
                       height: Math.max(34, (clampedDuration / rangeSpan) * timelineHeight),
                     }}
+                    title={`${ev.title} (Google Calendar · somente leitura)`}
                   >
                     <span className="flex min-w-0 items-center gap-2">
-                      <Calendar className="size-3.5 shrink-0 opacity-60" />
+                      <Calendar className="size-3.5 shrink-0 text-slate-400 dark:text-slate-500" />
                       <span className="truncate text-xs font-medium">{ev.title}</span>
                     </span>
-                    <span className="shrink-0 text-[11px] tabular-nums opacity-65">
+                    <span className="shrink-0 text-[11px] tabular-nums text-slate-400 dark:text-slate-500">
                       {fmtTime(ev.startMinutes)}–{fmtTime(ev.startMinutes + ev.durationMinutes)}
                     </span>
                   </button>

@@ -45,7 +45,16 @@ export function BlockEditorSheet({
   );
   const [title, setTitle] = useState(initial?.title ?? defaultTitle);
   const [start, setStart] = useState(fmtTime(initial?.start ?? defaultStart));
-  const [durationText, setDurationText] = useState(String(initial?.duration ?? 45));
+  const [durationUnit, setDurationUnit] = useState<'min' | 'h'>(() =>
+    initial && initial.duration >= 60 && initial.duration % 30 === 0 ? 'h' : 'min'
+  );
+  const [durationText, setDurationText] = useState(() => {
+    const mins = initial?.duration ?? 45;
+    if (initial && mins >= 60 && mins % 30 === 0) {
+      return String(mins / 60);
+    }
+    return String(mins);
+  });
   const [scheduleType, setScheduleType] = useState<'recurring' | 'once'>(
     initial ? (initial.dateOverride ? 'once' : 'recurring') : 'once'
   );
@@ -66,7 +75,30 @@ export function BlockEditorSheet({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [onClose]);
 
-  const parsedDuration = Math.max(5, Math.min(720, Number(durationText) || 45));
+  const toMinutes = (raw: string, unit: 'min' | 'h'): number | null => {
+    const normalized = raw.trim().replace(',', '.');
+    if (!normalized) return null;
+    const val = Number(normalized);
+    if (!Number.isFinite(val) || val <= 0) return null;
+    return unit === 'h' ? Math.round(val * 60) : Math.round(val);
+  };
+
+  const handleSwitchDurationUnit = (nextUnit: 'min' | 'h') => {
+    if (nextUnit === durationUnit) return;
+    const currentMins = toMinutes(durationText, durationUnit);
+    if (currentMins !== null) {
+      if (nextUnit === 'h') {
+        const hours = Math.round((currentMins / 60) * 100) / 100;
+        setDurationText(String(hours));
+      } else {
+        setDurationText(String(currentMins));
+      }
+    }
+    setDurationUnit(nextUnit);
+  };
+
+  const rawDurationMinutes = toMinutes(durationText, durationUnit);
+  const parsedDuration = Math.max(5, Math.min(720, rawDurationMinutes ?? 45));
   const endMin = parseTime(start) + parsedDuration;
 
   const buildBlockPayload = (newId?: string): Block => ({
@@ -87,9 +119,13 @@ export function BlockEditorSheet({
       setErrorMsg('Digite um nome para a tarefa.');
       return;
     }
-    const numDur = Number(durationText);
-    if (!Number.isFinite(numDur) || numDur < 5) {
+    const numDur = toMinutes(durationText, durationUnit);
+    if (numDur === null || numDur < 5) {
       setErrorMsg('A duração mínima é de 5 minutos.');
+      return;
+    }
+    if (numDur > 720) {
+      setErrorMsg('A duração máxima é de 12 horas (720 min).');
       return;
     }
     if (scheduleType === 'recurring' && days.length === 0) {
@@ -278,21 +314,56 @@ export function BlockEditorSheet({
                 />
               </label>
 
-              <label className="flex min-w-0 flex-col gap-1.5">
-                <span className="text-xs font-medium text-slate-500 dark:text-slate-400">
-                  Duração (min)
-                </span>
+              <div className="flex min-w-0 flex-col gap-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-medium text-slate-500 dark:text-slate-400">
+                    Duração ({durationUnit})
+                  </span>
+                  <div
+                    className="flex rounded-md bg-slate-100 p-0.5 dark:bg-slate-800"
+                    role="group"
+                    aria-label="Unidade de duração"
+                  >
+                    <button
+                      type="button"
+                      onClick={() => handleSwitchDurationUnit('min')}
+                      className={`min-h-[24px] rounded px-2 text-[11px] font-semibold transition-colors ${
+                        durationUnit === 'min'
+                          ? 'bg-white text-slate-900 shadow-xs dark:bg-slate-950 dark:text-white'
+                          : 'text-slate-500 hover:text-slate-900 dark:text-slate-400'
+                      }`}
+                    >
+                      min
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleSwitchDurationUnit('h')}
+                      className={`min-h-[24px] rounded px-2 text-[11px] font-semibold transition-colors ${
+                        durationUnit === 'h'
+                          ? 'bg-white text-slate-900 shadow-xs dark:bg-slate-950 dark:text-white'
+                          : 'text-slate-500 hover:text-slate-900 dark:text-slate-400'
+                      }`}
+                    >
+                      h
+                    </button>
+                  </div>
+                </div>
                 <input
                   type="text"
-                  inputMode="numeric"
+                  inputMode={durationUnit === 'h' ? 'decimal' : 'numeric'}
                   value={durationText}
                   onChange={(e) => {
-                    const digits = e.target.value.replace(/[^0-9]/g, '');
-                    setDurationText(digits);
+                    const cleaned =
+                      durationUnit === 'h'
+                        ? e.target.value.replace(/[^0-9.,]/g, '')
+                        : e.target.value.replace(/[^0-9]/g, '');
+                    setDurationText(cleaned);
                   }}
+                  placeholder={durationUnit === 'h' ? 'Ex.: 1.5' : 'Ex.: 45'}
+                  aria-label={`Duração em ${durationUnit === 'h' ? 'horas' : 'minutos'}`}
                   className="min-h-[44px] w-full min-w-0 rounded-xl border border-slate-200 bg-slate-50/70 px-3 text-base font-medium tabular-nums text-slate-900 outline-none focus:border-blue-600 sm:text-sm dark:border-slate-700 dark:bg-slate-800/70 dark:text-white"
                 />
-              </label>
+              </div>
             </div>
 
             <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500 dark:text-slate-400">
@@ -301,22 +372,45 @@ export function BlockEditorSheet({
                 <strong className="font-semibold tabular-nums text-slate-800 dark:text-slate-200">
                   {fmtTime(endMin)}
                 </strong>
+                {durationUnit === 'h' && rawDurationMinutes !== null && (
+                  <span className="ml-1.5 tabular-nums text-slate-400">
+                    ({parsedDuration} min)
+                  </span>
+                )}
               </span>
-              <div className="flex gap-1.5">
-                {[25, 45, 60, 90].map((preset) => (
-                  <button
-                    key={preset}
-                    type="button"
-                    onClick={() => setDurationText(String(preset))}
-                    className={`min-h-[32px] rounded-md px-2.5 text-xs font-semibold tabular-nums transition-colors ${
-                      Number(durationText) === preset
-                        ? 'bg-slate-900 text-white dark:bg-blue-600'
-                        : 'bg-slate-100 text-slate-600 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-300'
-                    }`}
-                  >
-                    {preset}
-                  </button>
-                ))}
+              <div className="flex flex-wrap gap-1.5">
+                {durationUnit === 'h'
+                  ? [0.5, 1, 1.5, 2, 3].map((presetH) => {
+                      const active = rawDurationMinutes === Math.round(presetH * 60);
+                      return (
+                        <button
+                          key={presetH}
+                          type="button"
+                          onClick={() => setDurationText(String(presetH))}
+                          className={`min-h-[32px] rounded-md px-2.5 text-xs font-semibold tabular-nums transition-colors ${
+                            active
+                              ? 'bg-slate-900 text-white dark:bg-blue-600'
+                              : 'bg-slate-100 text-slate-600 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-300'
+                          }`}
+                        >
+                          {presetH}h
+                        </button>
+                      );
+                    })
+                  : [15, 25, 45, 60, 90].map((preset) => (
+                      <button
+                        key={preset}
+                        type="button"
+                        onClick={() => setDurationText(String(preset))}
+                        className={`min-h-[32px] rounded-md px-2.5 text-xs font-semibold tabular-nums transition-colors ${
+                          rawDurationMinutes === preset
+                            ? 'bg-slate-900 text-white dark:bg-blue-600'
+                            : 'bg-slate-100 text-slate-600 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-300'
+                        }`}
+                      >
+                        {preset}
+                      </button>
+                    ))}
               </div>
             </div>
 
