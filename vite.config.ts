@@ -106,6 +106,7 @@ export default defineConfig(() => {
       },
     },
     server: {
+      allowedHosts: true as const,
       hmr: false,
       watch: process.env.DISABLE_HMR === 'true' ? null : {},
     },
