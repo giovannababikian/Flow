@@ -94,10 +94,19 @@ export function CalendarConnectSheet({
             </p>
           </div>
 
-          <ol className="space-y-1 rounded-xl bg-slate-50 p-3 text-xs leading-relaxed text-slate-600 dark:bg-slate-800/60 dark:text-slate-300">
+          <ol className="space-y-1.5 rounded-xl bg-slate-50 p-3 text-xs leading-relaxed text-slate-600 dark:bg-slate-800/60 dark:text-slate-300">
             <li>
-              1. Abra <span className="font-semibold">calendar.google.com</span> →{' '}
-              <span className="font-semibold">Configurações</span> → clique na sua agenda.
+              1. Abra{' '}
+              <a
+                href="https://calendar.google.com/calendar/u/0/r/settings"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="font-semibold text-blue-600 underline dark:text-blue-400"
+              >
+                Configurações do Google Agenda ↗
+              </a>{' '}
+              (no celular, ative <em>Versão para computador</em> no navegador) e clique na sua
+              agenda à esquerda.
             </li>
             <li>
               2. Role até <span className="font-semibold">Integrar agenda</span> e copie o{' '}

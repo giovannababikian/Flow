@@ -64,26 +64,39 @@ function unescapeIcsText(val: string): string {
 }
 
 function formatInTimeZone(date: Date, timeZone: string): { key: string; minutes: number } {
-  const parts = new Intl.DateTimeFormat('en-CA', {
-    timeZone,
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-    hourCycle: 'h23',
-  }).formatToParts(date);
+  if (Number.isNaN(date.getTime())) {
+    return { key: '1970-01-01', minutes: 0 };
+  }
+  try {
+    const parts = new Intl.DateTimeFormat('en-CA', {
+      timeZone,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      hourCycle: 'h23',
+    }).formatToParts(date);
 
-  const get = (type: string) => parts.find((p) => p.type === type)?.value ?? '00';
-  const y = get('year');
-  const m = get('month');
-  const d = get('day');
-  const hh = Number(get('hour')) % 24;
-  const mm = Number(get('minute'));
-  return {
-    key: `${y}-${m}-${d}`,
-    minutes: hh * 60 + mm,
-  };
+    const get = (type: string) => parts.find((p) => p.type === type)?.value ?? '00';
+    const y = get('year');
+    const m = get('month');
+    const d = get('day');
+    const hh = Number(get('hour')) % 24;
+    const mm = Number(get('minute'));
+    return {
+      key: `${y}-${m}-${d}`,
+      minutes: hh * 60 + mm,
+    };
+  } catch {
+    const y = date.getUTCFullYear();
+    const m = String(date.getUTCMonth() + 1).padStart(2, '0');
+    const d = String(date.getUTCDate()).padStart(2, '0');
+    return {
+      key: `${y}-${m}-${d}`,
+      minutes: date.getUTCHours() * 60 + date.getUTCMinutes(),
+    };
+  }
 }
 
 function parseDateParts(raw: string): {
@@ -134,28 +147,35 @@ function wallClockToUtcMs(
   timeZone: string
 ): number {
   const approxUtc = Date.UTC(y, m - 1, d, hh, mm, ss);
-  const formatted = new Intl.DateTimeFormat('en-CA', {
-    timeZone,
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-    second: '2-digit',
-    hourCycle: 'h23',
-  }).formatToParts(new Date(approxUtc));
+  if (!Number.isFinite(approxUtc) || y < 1900 || y > 2200) {
+    return approxUtc;
+  }
+  try {
+    const formatted = new Intl.DateTimeFormat('en-CA', {
+      timeZone,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+      hourCycle: 'h23',
+    }).formatToParts(new Date(approxUtc));
 
-  const get = (type: string) => Number(formatted.find((p) => p.type === type)?.value ?? 0);
-  const renderedAsUtc = Date.UTC(
-    get('year'),
-    get('month') - 1,
-    get('day'),
-    get('hour') % 24,
-    get('minute'),
-    get('second')
-  );
-  const offsetMs = renderedAsUtc - approxUtc;
-  return approxUtc - offsetMs;
+    const get = (type: string) => Number(formatted.find((p) => p.type === type)?.value ?? 0);
+    const renderedAsUtc = Date.UTC(
+      get('year'),
+      get('month') - 1,
+      get('day'),
+      get('hour') % 24,
+      get('minute'),
+      get('second')
+    );
+    const offsetMs = renderedAsUtc - approxUtc;
+    return approxUtc - offsetMs;
+  } catch {
+    return approxUtc;
+  }
 }
 
 function parseIcsDateValue(
@@ -464,31 +484,43 @@ export function parseIcsForDate(
   const events: CalendarEventItem[] = [];
 
   for (const ev of rawEvents) {
-    if (ev.status === 'CANCELLED' || !ev.dtStart) continue;
-    const title = ev.summary || 'Compromisso sem título';
+    try {
+      if (ev.status === 'CANCELLED' || !ev.dtStart) continue;
+      const title = ev.summary || 'Compromisso sem título';
 
-    if (ev.dtStart.isAllDay) {
-      const startKey = ev.dtStart.dateKey!;
-      const endKey = ev.dtEnd?.dateKey ?? addDaysToKey(startKey, 1);
-      const spanDays = Math.max(1, dayDiff(startKey, endKey));
+      if (ev.dtStart.isAllDay) {
+        const startKey = ev.dtStart.dateKey!;
+        const endKey = ev.dtEnd?.dateKey ?? addDaysToKey(startKey, 1);
+        const spanDays = Math.min(366, Math.max(1, dayDiff(startKey, endKey)));
 
-      if (ev.rrule && !ev.recurrenceId) {
-        // Check if any recurrence starting within [targetDateKey - spanDays + 1, targetDateKey] covers targetDateKey
-        let matched = false;
-        for (let offset = 0; offset < spanDays; offset++) {
-          const candStart = addDaysToKey(targetDateKey, -offset);
-          if (
-            !ev.exDates.has(candStart) &&
-            !overriddenDates.has(`${ev.uid}::${candStart}`) &&
-            matchesRRuleOnDate(startKey, candStart, ev.rrule, tz)
-          ) {
-            matched = true;
-            break;
+        if (ev.rrule && !ev.recurrenceId) {
+          let matched = false;
+          for (let offset = 0; offset < spanDays; offset++) {
+            const candStart = addDaysToKey(targetDateKey, -offset);
+            if (
+              !ev.exDates.has(candStart) &&
+              !overriddenDates.has(`${ev.uid}::${candStart}`) &&
+              matchesRRuleOnDate(startKey, candStart, ev.rrule, tz)
+            ) {
+              matched = true;
+              break;
+            }
           }
-        }
-        if (matched) {
+          if (matched) {
+            events.push({
+              id: `ics-${ev.uid}-${targetDateKey}`,
+              title,
+              dateKey: targetDateKey,
+              startMinutes: 0,
+              durationMinutes: 24 * 60,
+              allDay: true,
+              location: ev.location,
+              htmlLink: ev.url,
+            });
+          }
+        } else if (targetDateKey >= startKey && targetDateKey < endKey) {
           events.push({
-            id: `ics-${ev.uid}-${targetDateKey}`,
+            id: `ics-${ev.uid || title}-${targetDateKey}`,
             title,
             dateKey: targetDateKey,
             startMinutes: 0,
@@ -498,52 +530,58 @@ export function parseIcsForDate(
             htmlLink: ev.url,
           });
         }
-      } else if (targetDateKey >= startKey && targetDateKey < endKey) {
-        events.push({
-          id: `ics-${ev.uid || title}-${targetDateKey}`,
-          title,
-          dateKey: targetDateKey,
-          startMinutes: 0,
-          durationMinutes: 24 * 60,
-          allDay: true,
-          location: ev.location,
-          htmlLink: ev.url,
-        });
+        continue;
       }
-      continue;
-    }
 
-    // Timed event
-    const startMs = ev.dtStart.timestampMs!;
-    const endMs = ev.dtEnd?.timestampMs ?? startMs + (ev.durationMinutes ?? 60) * 60_000;
-    const durationMs = Math.max(15 * 60_000, endMs - startMs);
+      // Timed event
+      const startMs = ev.dtStart.timestampMs;
+      if (startMs === undefined || !Number.isFinite(startMs)) continue;
+      const endMs = ev.dtEnd?.timestampMs ?? startMs + (ev.durationMinutes ?? 60) * 60_000;
+      const durationMs = Math.max(15 * 60_000, endMs - startMs);
 
-    if (ev.rrule && !ev.recurrenceId) {
-      const origLocal = formatInTimeZone(new Date(startMs), tz);
-      // Check previous day too in case event crosses midnight
-      const candidates = [targetDateKey, addDaysToKey(targetDateKey, -1)];
-      for (const candKey of candidates) {
-        if (ev.exDates.has(candKey) || overriddenDates.has(`${ev.uid}::${candKey}`)) continue;
-        if (!matchesRRuleOnDate(origLocal.key, candKey, ev.rrule, tz)) continue;
+      if (ev.rrule && !ev.recurrenceId) {
+        const origLocal = formatInTimeZone(new Date(startMs), tz);
+        const candidates = [targetDateKey, addDaysToKey(targetDateKey, -1)];
+        for (const candKey of candidates) {
+          if (ev.exDates.has(candKey) || overriddenDates.has(`${ev.uid}::${candKey}`)) continue;
+          if (!matchesRRuleOnDate(origLocal.key, candKey, ev.rrule, tz)) continue;
 
-        const occStartMs = wallClockToUtcMs(
-          Number(candKey.slice(0, 4)),
-          Number(candKey.slice(5, 7)),
-          Number(candKey.slice(8, 10)),
-          Math.floor(origLocal.minutes / 60),
-          origLocal.minutes % 60,
-          0,
-          tz
-        );
-        const occEndMs = occStartMs + durationMs;
-        const clampedStart = Math.max(dayStartUtcMs, occStartMs);
-        const clampedEnd = Math.min(dayEndUtcMs, occEndMs);
+          const occStartMs = wallClockToUtcMs(
+            Number(candKey.slice(0, 4)),
+            Number(candKey.slice(5, 7)),
+            Number(candKey.slice(8, 10)),
+            Math.floor(origLocal.minutes / 60),
+            origLocal.minutes % 60,
+            0,
+            tz
+          );
+          const occEndMs = occStartMs + durationMs;
+          const clampedStart = Math.max(dayStartUtcMs, occStartMs);
+          const clampedEnd = Math.min(dayEndUtcMs, occEndMs);
+          if (clampedEnd <= clampedStart) continue;
+
+          const startMinutes = Math.round((clampedStart - dayStartUtcMs) / 60_000);
+          const durationMinutes = Math.max(15, Math.round((clampedEnd - clampedStart) / 60_000));
+          events.push({
+            id: `ics-${ev.uid}-${candKey}-${startMinutes}`,
+            title,
+            dateKey: targetDateKey,
+            startMinutes,
+            durationMinutes,
+            allDay: false,
+            location: ev.location,
+            htmlLink: ev.url,
+          });
+        }
+      } else {
+        const clampedStart = Math.max(dayStartUtcMs, startMs);
+        const clampedEnd = Math.min(dayEndUtcMs, startMs + durationMs);
         if (clampedEnd <= clampedStart) continue;
 
         const startMinutes = Math.round((clampedStart - dayStartUtcMs) / 60_000);
         const durationMinutes = Math.max(15, Math.round((clampedEnd - clampedStart) / 60_000));
         events.push({
-          id: `ics-${ev.uid}-${candKey}-${startMinutes}`,
+          id: `ics-${ev.uid || title}-${targetDateKey}-${startMinutes}`,
           title,
           dateKey: targetDateKey,
           startMinutes,
@@ -553,23 +591,8 @@ export function parseIcsForDate(
           htmlLink: ev.url,
         });
       }
-    } else {
-      const clampedStart = Math.max(dayStartUtcMs, startMs);
-      const clampedEnd = Math.min(dayEndUtcMs, startMs + durationMs);
-      if (clampedEnd <= clampedStart) continue;
-
-      const startMinutes = Math.round((clampedStart - dayStartUtcMs) / 60_000);
-      const durationMinutes = Math.max(15, Math.round((clampedEnd - clampedStart) / 60_000));
-      events.push({
-        id: `ics-${ev.uid || title}-${targetDateKey}-${startMinutes}`,
-        title,
-        dateKey: targetDateKey,
-        startMinutes,
-        durationMinutes,
-        allDay: false,
-        location: ev.location,
-        htmlLink: ev.url,
-      });
+    } catch {
+      // Ignore individual malformed VEVENT entries
     }
   }
 

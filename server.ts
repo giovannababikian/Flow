@@ -61,10 +61,14 @@ function readIcalConfig(id: string): StoredIcalConfig | null {
 }
 
 function validateGoogleIcalUrl(raw: string): string | null {
-  const trimmed = (raw || '').trim().replace(/^webcal:\/\//i, 'https://');
-  if (!trimmed) return null;
+  const cleaned = (raw || '')
+    .trim()
+    .replace(/^[<"']+|[>"']+$/g, '')
+    .replace(/^webcal:\/\//i, 'https://')
+    .replace(/^http:\/\//i, 'https://');
+  if (!cleaned) return null;
   try {
-    const parsed = new URL(trimmed);
+    const parsed = new URL(cleaned);
     if (parsed.protocol !== 'https:') return null;
     const host = parsed.hostname.toLowerCase();
     const isGoogleHost =
@@ -316,7 +320,11 @@ async function startServer() {
     try {
       const response = await fetch(validatedUrl, {
         cache: 'no-store',
-        signal: AbortSignal.timeout(10_000),
+        headers: {
+          Accept: 'text/calendar, text/plain, */*',
+          'User-Agent': 'Mozilla/5.0 (compatible; RhythmFlow/1.0)',
+        },
+        signal: AbortSignal.timeout(20_000),
       });
       if (!response.ok) {
         return res.status(400).json({
@@ -337,9 +345,13 @@ async function startServer() {
       };
       fs.writeFileSync(icalConfigPath(id), JSON.stringify(stored, null, 2), 'utf8');
       return res.json({ ok: true, label: stored.label });
-    } catch {
-      return res.status(502).json({
-        error: 'Não foi possível validar o link do Google Agenda agora. Verifique sua conexão.',
+    } catch (err) {
+      console.error('[gcal-ics/connect] failed:', err);
+      const isTimeout = err instanceof Error && (err.name === 'TimeoutError' || err.name === 'AbortError');
+      return res.status(isTimeout ? 504 : 502).json({
+        error: isTimeout
+          ? 'O Google Agenda demorou muito para responder. Tente novamente em instantes.'
+          : 'Não foi possível validar o link do Google Agenda agora. Verifique sua conexão.',
       });
     }
   });
@@ -368,7 +380,11 @@ async function startServer() {
     try {
       const response = await fetch(cfg.icsUrl, {
         cache: 'no-store',
-        signal: AbortSignal.timeout(10_000),
+        headers: {
+          Accept: 'text/calendar, text/plain, */*',
+          'User-Agent': 'Mozilla/5.0 (compatible; RhythmFlow/1.0)',
+        },
+        signal: AbortSignal.timeout(20_000),
       });
       if (!response.ok) {
         return res.status(502).json({
@@ -381,12 +397,35 @@ async function startServer() {
         events,
         calendarLabel: calendarLabel ?? cfg.label ?? 'Google Agenda (.ics)',
       });
-    } catch {
-      return res.status(502).json({
-        error: 'Erro temporário ao buscar atualizações do Google Agenda.',
+    } catch (err) {
+      console.error('[gcal-ics/events] failed:', err);
+      const isTimeout = err instanceof Error && (err.name === 'TimeoutError' || err.name === 'AbortError');
+      return res.status(isTimeout ? 504 : 502).json({
+        error: isTimeout
+          ? 'Tempo esgotado ao atualizar eventos do Google Agenda.'
+          : 'Erro temporário ao buscar atualizações do Google Agenda.',
       });
     }
   });
+
+  // Always return JSON for unmatched or failing /api/* routes (never empty/HTML fallback)
+  app.all('/api/*', (_req, res) => {
+    res.status(404).json({ error: 'Rota da API não encontrada.' });
+  });
+
+  app.use(
+    '/api',
+    (
+      err: unknown,
+      _req: express.Request,
+      res: express.Response,
+      _next: express.NextFunction
+    ) => {
+      console.error('[API Error]', err);
+      if (res.headersSent) return;
+      res.status(500).json({ error: 'Erro interno no servidor ao processar a solicitação.' });
+    }
+  );
 
   const server = http.createServer(app);
   const wss = new WebSocketServer({ noServer: true });

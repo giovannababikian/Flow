@@ -1,5 +1,6 @@
 import firebaseConfig from '../../firebase-applet-config.json';
 import { dateKey } from './dateUtils.ts';
+import { readJsonSafe } from './http.ts';
 import type { CalendarEventItem } from './types.ts';
 
 export const SCOPES = ['https://www.googleapis.com/auth/calendar.events.readonly'];
@@ -294,7 +295,7 @@ export async function fetchCalendarEventsForDate(
     throw new Error(`Falha ao consultar Google Calendar (${res.status}).`);
   }
 
-  const data = (await res.json()) as GoogleCalendarListResponse;
+  const data = await readJsonSafe<GoogleCalendarListResponse>(res, 'Google Calendar');
   const items = data.items ?? [];
   const events: CalendarEventItem[] = [];
 
@@ -357,11 +358,15 @@ export async function fetchCalendarEventsForDate(
 export async function checkIcsCalendarStatus(
   workspaceId: string
 ): Promise<{ connected: boolean; label: string | null }> {
-  const res = await fetch(`/api/workspace/${encodeURIComponent(workspaceId)}/gcal-ics/status`, {
-    cache: 'no-store',
-  });
-  if (!res.ok) return { connected: false, label: null };
-  return (await res.json()) as { connected: boolean; label: string | null };
+  try {
+    const res = await fetch(`/api/workspace/${encodeURIComponent(workspaceId)}/gcal-ics/status`, {
+      cache: 'no-store',
+    });
+    if (!res.ok) return { connected: false, label: null };
+    return await readJsonSafe<{ connected: boolean; label: string | null }>(res, 'servidor');
+  } catch {
+    return { connected: false, label: null };
+  }
 }
 
 export async function connectIcsCalendar(
@@ -373,7 +378,10 @@ export async function connectIcsCalendar(
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ icsUrl }),
   });
-  const data = (await res.json()) as { ok?: boolean; label?: string | null; error?: string };
+  const data = await readJsonSafe<{ ok?: boolean; label?: string | null; error?: string }>(
+    res,
+    'servidor'
+  );
   if (!res.ok) {
     throw new Error(data.error || 'Não foi possível vincular esse link do Google Agenda.');
   }
@@ -398,12 +406,12 @@ export async function fetchIcsCalendarEventsForDate(
     )}&tz=${encodeURIComponent(tz)}`,
     { cache: 'no-store' }
   );
-  const data = (await res.json()) as {
+  const data = await readJsonSafe<{
     events?: CalendarEventItem[];
     calendarLabel?: string | null;
     error?: string;
     code?: string;
-  };
+  }>(res, 'servidor');
   if (!res.ok) {
     if (data.code === 'ICAL_NOT_LINKED') {
       throw makeNamedError(data.error || 'Agenda iCal não vinculada.', 'ICAL_NOT_LINKED');

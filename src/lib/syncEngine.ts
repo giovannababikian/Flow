@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { readJsonSafe } from './http.ts';
 import { mergePlannerStates } from './mergeState.ts';
 import {
   getLastCloudSyncAt,
@@ -34,11 +35,10 @@ export async function fetchWorkspaceFromCloud(
 ): Promise<{ state: PlannerState | null; backups: CloudBackupMeta[] }> {
   const res = await fetch(`/api/workspace/${encodeURIComponent(workspaceId)}`);
   if (!res.ok) throw new Error('Falha ao conectar com a nuvem');
-  const data = (await res.json()) as {
+  return await readJsonSafe<{
     state: PlannerState | null;
     backups: CloudBackupMeta[];
-  };
-  return data;
+  }>(res, 'servidor');
 }
 
 export async function pushSyncToCloud(
@@ -51,11 +51,11 @@ export async function pushSyncToCloud(
     body: JSON.stringify({ state, clientId: CLIENT_ID }),
   });
   if (!res.ok) throw new Error('Falha na sincronização');
-  return (await res.json()) as {
+  return await readJsonSafe<{
     state: PlannerState;
     serverTime: number;
     newBackup: CloudBackupMeta | null;
-  };
+  }>(res, 'servidor');
 }
 
 export async function createManualCloudBackup(
@@ -69,7 +69,10 @@ export async function createManualCloudBackup(
     body: JSON.stringify({ state, label }),
   });
   if (!res.ok) throw new Error('Falha ao criar backup');
-  return (await res.json()) as { backup: CloudBackupMeta; backups: CloudBackupMeta[] };
+  return await readJsonSafe<{ backup: CloudBackupMeta; backups: CloudBackupMeta[] }>(
+    res,
+    'servidor'
+  );
 }
 
 export async function restoreCloudBackup(
@@ -81,7 +84,7 @@ export async function restoreCloudBackup(
     { method: 'POST' }
   );
   if (!res.ok) throw new Error('Falha ao restaurar backup');
-  const data = (await res.json()) as { state: PlannerState };
+  const data = await readJsonSafe<{ state: PlannerState }>(res, 'servidor');
   return data.state;
 }
 
