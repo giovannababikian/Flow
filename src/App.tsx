@@ -3,16 +3,21 @@ import { Pause, Play, Timer as TimerIcon, WifiOff } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { BlockEditorSheet } from './components/BlockEditorSheet.tsx';
 import { BottomNav } from './components/BottomNav.tsx';
+import { CalendarConnectSheet } from './components/CalendarConnectSheet.tsx';
 import { FocusView, type ActiveTimerState } from './components/FocusView.tsx';
 import { SyncBackupSheet } from './components/SyncBackupSheet.tsx';
 import { TodayView } from './components/TodayView.tsx';
 import { TopBar } from './components/TopBar.tsx';
 import { addDays, dateKey, fmtCountdown, uid } from './lib/dateUtils.ts';
 import {
+  checkIcsCalendarStatus,
   clearCachedCalendarToken,
   connectGoogleCalendar,
+  connectIcsCalendar,
   disconnectGoogleCalendar,
+  disconnectIcsCalendar,
   fetchCalendarEventsForDate,
+  fetchIcsCalendarEventsForDate,
   getCachedCalendarToken,
 } from './lib/googleCalendar.ts';
 import {
@@ -64,9 +69,10 @@ export default function App() {
   const [connectedClients, setConnectedClients] = useState(1);
   const [backups, setBackups] = useState<CloudBackupMeta[]>([]);
 
-  // Google Calendar (read-only anchors + Focus free-window, in-memory token only)
+  // Google Calendar (OAuth token in memory OR workspace-synced iCal .ics feed)
   const [calendarEmail, setCalendarEmail] = useState<string | null>(null);
   const [calendarToken, setCalendarToken] = useState<string | null>(() => getCachedCalendarToken());
+  const [calendarIcsConnected, setCalendarIcsConnected] = useState(false);
   const [calendarLoading, setCalendarLoading] = useState(false);
   const [calendarError, setCalendarError] = useState<string | null>(null);
   const [calendarEventsByDate, setCalendarEventsByDate] = useState<
@@ -82,6 +88,7 @@ export default function App() {
     initialTab?: 'block' | 'habit';
   } | null>(null);
   const [syncSheetOpen, setSyncSheetOpen] = useState(false);
+  const [calendarConnectSheetOpen, setCalendarConnectSheetOpen] = useState(false);
 
   // Time Management Focus Timer
   const [timer, setTimer] = useState<ActiveTimerState>({
@@ -104,10 +111,36 @@ export default function App() {
     setStoredTheme(theme);
   }, [theme]);
 
+  // Check whether this workspace already has a linked Google Calendar iCal (.ics) feed
+  useEffect(() => {
+    if (!isOnline) return;
+    let active = true;
+    checkIcsCalendarStatus(workspaceId)
+      .then((status) => {
+        if (!active) return;
+        setCalendarIcsConnected(status.connected);
+        if (status.connected && status.label) {
+          setCalendarEmail((prev) => prev ?? status.label);
+        }
+      })
+      .catch(() => {
+        // Ignore offline/transient check failures
+      });
+    return () => {
+      active = false;
+    };
+  }, [workspaceId, isOnline]);
+
   const loadCalendarForDate = useCallback(
-    async (targetDate: Date, tokenOverride?: string, options?: { silent?: boolean }) => {
+    async (
+      targetDate: Date,
+      tokenOverride?: string,
+      options?: { silent?: boolean; forceIcs?: boolean }
+    ) => {
       const activeToken = tokenOverride ?? calendarToken;
-      if (!activeToken || !navigator.onLine) return;
+      const useIcs = options?.forceIcs ?? calendarIcsConnected;
+      if ((!activeToken && !useIcs) || !navigator.onLine) return;
+
       const key = dateKey(targetDate);
       const silent = options?.silent ?? false;
       if (!silent) {
@@ -115,16 +148,21 @@ export default function App() {
       }
       setCalendarError(null);
       try {
-        const { events, calendarLabel } = await fetchCalendarEventsForDate(targetDate, activeToken);
-        setCalendarEventsByDate((prev) => ({ ...prev, [key]: events }));
-        if (calendarLabel) {
-          setCalendarEmail(calendarLabel);
+        const result = activeToken
+          ? await fetchCalendarEventsForDate(targetDate, activeToken)
+          : await fetchIcsCalendarEventsForDate(workspaceId, targetDate);
+
+        setCalendarEventsByDate((prev) => ({ ...prev, [key]: result.events }));
+        if (result.calendarLabel) {
+          setCalendarEmail(result.calendarLabel);
         }
       } catch (err) {
         const errorObj = err as Error & { code?: string };
         if (errorObj.code === 'AUTH_EXPIRED') {
           clearCachedCalendarToken();
           setCalendarToken(null);
+        } else if (errorObj.code === 'ICAL_NOT_LINKED') {
+          setCalendarIcsConnected(false);
         }
         setCalendarError(errorObj.message || 'Erro ao carregar Google Calendar.');
       } finally {
@@ -133,12 +171,12 @@ export default function App() {
         }
       }
     },
-    [calendarToken]
+    [calendarToken, calendarIcsConnected, workspaceId]
   );
 
-  // Hydrate events when token, online status, or displayDate changes + auto-sync on focus, visibility & 30s interval
+  // Hydrate events when connected, online status, or displayDate changes + auto-sync on focus, visibility & 30s interval
   useEffect(() => {
-    if (!calendarToken || !isOnline) return;
+    if ((!calendarToken && !calendarIcsConnected) || !isOnline) return;
 
     const syncActiveDates = (silent: boolean) => {
       void loadCalendarForDate(displayDate, undefined, { silent });
@@ -169,7 +207,7 @@ export default function App() {
       document.removeEventListener('visibilitychange', handleVisibilityOrFocus);
       window.clearInterval(pollId);
     };
-  }, [calendarToken, isOnline, displayDate, loadCalendarForDate]);
+  }, [calendarToken, calendarIcsConnected, isOnline, displayDate, loadCalendarForDate]);
 
   // Hydrate from IndexedDB if fresher
   useEffect(() => {
@@ -682,12 +720,18 @@ export default function App() {
   };
 
   // Google Calendar handlers
-  const handleConnectCalendar = async () => {
+  const handleOpenCalendarConnect = () => {
+    setCalendarError(null);
+    setCalendarConnectSheetOpen(true);
+  };
+
+  const handleConnectCalendarOAuth = async () => {
     setCalendarLoading(true);
     setCalendarError(null);
     try {
       const { accessToken } = await connectGoogleCalendar();
       setCalendarToken(accessToken);
+      setCalendarConnectSheetOpen(false);
       await loadCalendarForDate(displayDate, accessToken);
       const today = new Date();
       if (dateKey(displayDate) !== dateKey(today)) {
@@ -703,10 +747,26 @@ export default function App() {
     }
   };
 
+  const handleConnectCalendarIcs = async (icsUrl: string) => {
+    setCalendarError(null);
+    const { label } = await connectIcsCalendar(workspaceId, icsUrl);
+    setCalendarIcsConnected(true);
+    if (label) setCalendarEmail(label);
+    await loadCalendarForDate(displayDate, undefined, { forceIcs: true });
+    const today = new Date();
+    if (dateKey(displayDate) !== dateKey(today)) {
+      await loadCalendarForDate(today, undefined, { forceIcs: true });
+    }
+  };
+
   const handleDisconnectCalendar = async () => {
-    await disconnectGoogleCalendar();
+    await Promise.all([
+      disconnectGoogleCalendar(),
+      calendarIcsConnected ? disconnectIcsCalendar(workspaceId) : Promise.resolve(),
+    ]);
     setCalendarEmail(null);
     setCalendarToken(null);
+    setCalendarIcsConnected(false);
     setCalendarEventsByDate({});
     setCalendarError(null);
   };
@@ -735,7 +795,7 @@ export default function App() {
   };
 
   const syncStatus = resolveSyncStatus(isOnline, isSyncing, syncError);
-  const calendarConnected = Boolean(calendarToken);
+  const calendarConnected = Boolean(calendarToken) || calendarIcsConnected;
   const displayCalendarEvents = calendarEventsByDate[activeDateKey] ?? [];
   const todayCalendarEvents = calendarEventsByDate[dateKey(now)] ?? [];
 
@@ -799,7 +859,7 @@ export default function App() {
                   calendarConnected={calendarConnected}
                   calendarLoading={calendarLoading}
                   calendarError={calendarError}
-                  onConnectCalendar={handleConnectCalendar}
+                  onConnectCalendar={handleOpenCalendarConnect}
                   onRefreshCalendar={() => void loadCalendarForDate(displayDate)}
                   onCreateBulletFromEvent={handleCreateBulletFromEvent}
                 />
@@ -858,7 +918,7 @@ export default function App() {
                   calendarConnected={calendarConnected}
                   calendarLoading={calendarLoading}
                   calendarError={calendarError}
-                  onConnectCalendar={handleConnectCalendar}
+                  onConnectCalendar={handleOpenCalendarConnect}
                 />
               </motion.div>
             )}
@@ -939,12 +999,22 @@ export default function App() {
               calendarEmail={calendarEmail}
               calendarLoading={calendarLoading}
               calendarError={calendarError}
-              onConnectCalendar={handleConnectCalendar}
+              onConnectCalendar={handleOpenCalendarConnect}
               onDisconnectCalendar={() => void handleDisconnectCalendar()}
               onClose={() => setSyncSheetOpen(false)}
             />
           )}
         </AnimatePresence>
+
+        {calendarConnectSheetOpen && (
+          <CalendarConnectSheet
+            loading={calendarLoading}
+            error={calendarError}
+            onConnectOAuth={() => void handleConnectCalendarOAuth()}
+            onConnectIcs={handleConnectCalendarIcs}
+            onClose={() => setCalendarConnectSheetOpen(false)}
+          />
+        )}
       </div>
     </MotionConfig>
   );

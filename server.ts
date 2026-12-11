@@ -4,6 +4,7 @@ import http from 'node:http';
 import path from 'node:path';
 import { createServer as createViteServer } from 'vite';
 import { WebSocketServer, WebSocket } from 'ws';
+import { parseIcsForDate } from './src/lib/icsParser.ts';
 import { mergePlannerStates } from './src/lib/mergeState.ts';
 import type { CloudBackupMeta, PlannerState } from './src/lib/types.ts';
 
@@ -11,9 +12,11 @@ const PORT = Number(process.env.PORT || 3000);
 const DATA_DIR = path.resolve(process.cwd(), '.rhythm-cloud');
 const WORKSPACES_DIR = path.join(DATA_DIR, 'workspaces');
 const BACKUPS_DIR = path.join(DATA_DIR, 'backups');
+const ICAL_DIR = path.join(DATA_DIR, 'ical');
 
 fs.mkdirSync(WORKSPACES_DIR, { recursive: true });
 fs.mkdirSync(BACKUPS_DIR, { recursive: true });
+fs.mkdirSync(ICAL_DIR, { recursive: true });
 
 function sanitizeWorkspaceId(raw: string): string | null {
   const cleaned = (raw || '').trim();
@@ -35,6 +38,47 @@ function workspaceBackupDir(id: string): string {
   const dir = path.join(BACKUPS_DIR, id);
   fs.mkdirSync(dir, { recursive: true });
   return dir;
+}
+
+interface StoredIcalConfig {
+  icsUrl: string;
+  label: string | null;
+  updatedAt: number;
+}
+
+function icalConfigPath(id: string): string {
+  return path.join(ICAL_DIR, `${id}.json`);
+}
+
+function readIcalConfig(id: string): StoredIcalConfig | null {
+  const file = icalConfigPath(id);
+  if (!fs.existsSync(file)) return null;
+  try {
+    return JSON.parse(fs.readFileSync(file, 'utf8')) as StoredIcalConfig;
+  } catch {
+    return null;
+  }
+}
+
+function validateGoogleIcalUrl(raw: string): string | null {
+  const trimmed = (raw || '').trim().replace(/^webcal:\/\//i, 'https://');
+  if (!trimmed) return null;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'https:') return null;
+    const host = parsed.hostname.toLowerCase();
+    const isGoogleHost =
+      host === 'calendar.google.com' ||
+      host.endsWith('.google.com') ||
+      host.endsWith('.googleusercontent.com');
+    if (!isGoogleHost) return null;
+    if (!parsed.pathname.includes('/ical/') && !parsed.pathname.toLowerCase().endsWith('.ics')) {
+      return null;
+    }
+    return parsed.toString();
+  } catch {
+    return null;
+  }
 }
 
 function readWorkspace(id: string): PlannerState | null {
@@ -244,6 +288,103 @@ async function startServer() {
       return res.json({ ok: true, state: restored });
     } catch {
       return res.status(500).json({ error: 'Falha ao ler o backup.' });
+    }
+  });
+
+  app.get('/api/workspace/:id/gcal-ics/status', (req, res) => {
+    const id = sanitizeWorkspaceId(req.params.id);
+    if (!id) return res.status(400).json({ error: 'Chave de workspace inválida.' });
+    const cfg = readIcalConfig(id);
+    return res.json({
+      connected: Boolean(cfg?.icsUrl),
+      label: cfg?.label ?? null,
+    });
+  });
+
+  app.post('/api/workspace/:id/gcal-ics/connect', async (req, res) => {
+    const id = sanitizeWorkspaceId(req.params.id);
+    if (!id) return res.status(400).json({ error: 'Chave de workspace inválida.' });
+
+    const validatedUrl = validateGoogleIcalUrl(String(req.body?.icsUrl ?? ''));
+    if (!validatedUrl) {
+      return res.status(400).json({
+        error:
+          'Cole o "Endereço secreto no formato iCal" (.ics) do Google Agenda, não o link normal da página.',
+      });
+    }
+
+    try {
+      const response = await fetch(validatedUrl, {
+        cache: 'no-store',
+        signal: AbortSignal.timeout(10_000),
+      });
+      if (!response.ok) {
+        return res.status(400).json({
+          error: `Não foi possível acessar esse link do Google Agenda (${response.status}). Confira se copiou o endereço secreto completo.`,
+        });
+      }
+      const text = await response.text();
+      if (!text.includes('BEGIN:VCALENDAR')) {
+        return res.status(400).json({
+          error: 'O link informado não retornou um calendário iCal (.ics) válido.',
+        });
+      }
+      const { calendarLabel } = parseIcsForDate(text, new Date().toISOString().slice(0, 10));
+      const stored: StoredIcalConfig = {
+        icsUrl: validatedUrl,
+        label: calendarLabel ?? 'Google Agenda (.ics)',
+        updatedAt: Date.now(),
+      };
+      fs.writeFileSync(icalConfigPath(id), JSON.stringify(stored, null, 2), 'utf8');
+      return res.json({ ok: true, label: stored.label });
+    } catch {
+      return res.status(502).json({
+        error: 'Não foi possível validar o link do Google Agenda agora. Verifique sua conexão.',
+      });
+    }
+  });
+
+  app.delete('/api/workspace/:id/gcal-ics', (req, res) => {
+    const id = sanitizeWorkspaceId(req.params.id);
+    if (!id) return res.status(400).json({ error: 'Chave de workspace inválida.' });
+    const file = icalConfigPath(id);
+    if (fs.existsSync(file)) fs.unlinkSync(file);
+    return res.json({ ok: true });
+  });
+
+  app.get('/api/workspace/:id/gcal-ics/events', async (req, res) => {
+    const id = sanitizeWorkspaceId(req.params.id);
+    if (!id) return res.status(400).json({ error: 'Chave de workspace inválida.' });
+    const dateParam = String(req.query.date ?? '').trim();
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(dateParam)) {
+      return res.status(400).json({ error: 'Data inválida.' });
+    }
+    const tzParam = String(req.query.tz ?? 'America/Sao_Paulo').trim() || 'America/Sao_Paulo';
+    const cfg = readIcalConfig(id);
+    if (!cfg?.icsUrl) {
+      return res.status(404).json({ error: 'Nenhuma agenda iCal vinculada.', code: 'ICAL_NOT_LINKED' });
+    }
+
+    try {
+      const response = await fetch(cfg.icsUrl, {
+        cache: 'no-store',
+        signal: AbortSignal.timeout(10_000),
+      });
+      if (!response.ok) {
+        return res.status(502).json({
+          error: `Falha ao atualizar o Google Agenda (${response.status}).`,
+        });
+      }
+      const text = await response.text();
+      const { events, calendarLabel } = parseIcsForDate(text, dateParam, tzParam);
+      return res.json({
+        events,
+        calendarLabel: calendarLabel ?? cfg.label ?? 'Google Agenda (.ics)',
+      });
+    } catch {
+      return res.status(502).json({
+        error: 'Erro temporário ao buscar atualizações do Google Agenda.',
+      });
     }
   });
 

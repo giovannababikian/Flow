@@ -353,3 +353,66 @@ export async function fetchCalendarEventsForDate(
 
   return { events: sorted, calendarLabel };
 }
+
+export async function checkIcsCalendarStatus(
+  workspaceId: string
+): Promise<{ connected: boolean; label: string | null }> {
+  const res = await fetch(`/api/workspace/${encodeURIComponent(workspaceId)}/gcal-ics/status`, {
+    cache: 'no-store',
+  });
+  if (!res.ok) return { connected: false, label: null };
+  return (await res.json()) as { connected: boolean; label: string | null };
+}
+
+export async function connectIcsCalendar(
+  workspaceId: string,
+  icsUrl: string
+): Promise<{ label: string | null }> {
+  const res = await fetch(`/api/workspace/${encodeURIComponent(workspaceId)}/gcal-ics/connect`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ icsUrl }),
+  });
+  const data = (await res.json()) as { ok?: boolean; label?: string | null; error?: string };
+  if (!res.ok) {
+    throw new Error(data.error || 'Não foi possível vincular esse link do Google Agenda.');
+  }
+  return { label: data.label ?? null };
+}
+
+export async function disconnectIcsCalendar(workspaceId: string): Promise<void> {
+  await fetch(`/api/workspace/${encodeURIComponent(workspaceId)}/gcal-ics`, {
+    method: 'DELETE',
+  });
+}
+
+export async function fetchIcsCalendarEventsForDate(
+  workspaceId: string,
+  targetDate: Date
+): Promise<{ events: CalendarEventItem[]; calendarLabel: string | null }> {
+  const key = dateKey(targetDate);
+  const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || 'America/Sao_Paulo';
+  const res = await fetch(
+    `/api/workspace/${encodeURIComponent(workspaceId)}/gcal-ics/events?date=${encodeURIComponent(
+      key
+    )}&tz=${encodeURIComponent(tz)}`,
+    { cache: 'no-store' }
+  );
+  const data = (await res.json()) as {
+    events?: CalendarEventItem[];
+    calendarLabel?: string | null;
+    error?: string;
+    code?: string;
+  };
+  if (!res.ok) {
+    if (data.code === 'ICAL_NOT_LINKED') {
+      throw makeNamedError(data.error || 'Agenda iCal não vinculada.', 'ICAL_NOT_LINKED');
+    }
+    throw new Error(data.error || 'Erro ao carregar eventos do Google Agenda.');
+  }
+  return {
+    events: data.events ?? [],
+    calendarLabel: data.calendarLabel ?? null,
+  };
+}
+
