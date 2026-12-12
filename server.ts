@@ -408,6 +408,58 @@ async function startServer() {
     }
   });
 
+  // Stateless iCal endpoint (matches /.netlify/functions/gcal-ics)
+  app.post('/api/gcal-ics', async (req, res) => {
+    const validatedUrl = validateGoogleIcalUrl(String(req.body?.icsUrl ?? ''));
+    if (!validatedUrl) {
+      return res.status(400).json({
+        error:
+          'Cole o "Endereço secreto no formato iCal" (.ics) do Google Agenda, não o link normal da página.',
+      });
+    }
+    const rawDate = String(req.body?.date ?? '').trim();
+    const targetDate = /^\d{4}-\d{2}-\d{2}$/.test(rawDate)
+      ? rawDate
+      : new Date().toISOString().slice(0, 10);
+    const tz = String(req.body?.tz ?? 'America/Sao_Paulo').trim() || 'America/Sao_Paulo';
+
+    try {
+      const response = await fetch(validatedUrl, {
+        cache: 'no-store',
+        headers: {
+          Accept: 'text/calendar, text/plain, */*',
+          'User-Agent': 'Mozilla/5.0 (compatible; RhythmFlow/1.0)',
+        },
+        signal: AbortSignal.timeout(20_000),
+      });
+      if (!response.ok) {
+        return res.status(400).json({
+          error: `Não foi possível acessar esse link do Google Agenda (${response.status}). Confira se copiou o endereço secreto completo.`,
+        });
+      }
+      const text = await response.text();
+      if (!text.includes('BEGIN:VCALENDAR')) {
+        return res.status(400).json({
+          error: 'O link informado não retornou um calendário iCal (.ics) válido.',
+        });
+      }
+      const { events, calendarLabel } = parseIcsForDate(text, targetDate, tz);
+      return res.json({
+        ok: true,
+        events,
+        calendarLabel: calendarLabel ?? 'Google Agenda (.ics)',
+      });
+    } catch (err) {
+      console.error('[api/gcal-ics] failed:', err);
+      const isTimeout = err instanceof Error && (err.name === 'TimeoutError' || err.name === 'AbortError');
+      return res.status(isTimeout ? 504 : 502).json({
+        error: isTimeout
+          ? 'O Google Agenda demorou muito para responder. Tente novamente em instantes.'
+          : 'Não foi possível validar o link do Google Agenda agora. Verifique sua conexão.',
+      });
+    }
+  });
+
   // Always return JSON for unmatched or failing /api/* routes (never empty/HTML fallback)
   app.all('/api/*', (_req, res) => {
     res.status(404).json({ error: 'Rota da API não encontrada.' });

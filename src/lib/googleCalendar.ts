@@ -355,6 +355,77 @@ export async function fetchCalendarEventsForDate(
   return { events: sorted, calendarLabel };
 }
 
+const LS_ICS_FALLBACK_PREFIX = 'rhythm_flow_ics_cfg_v1_';
+
+interface LocalIcsConfig {
+  icsUrl: string;
+  label: string | null;
+}
+
+function getLocalIcsConfig(workspaceId: string): LocalIcsConfig | null {
+  try {
+    const raw = localStorage.getItem(`${LS_ICS_FALLBACK_PREFIX}${workspaceId}`);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as LocalIcsConfig;
+    return parsed?.icsUrl ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+function setLocalIcsConfig(workspaceId: string, cfg: LocalIcsConfig | null): void {
+  try {
+    const key = `${LS_ICS_FALLBACK_PREFIX}${workspaceId}`;
+    if (!cfg) localStorage.removeItem(key);
+    else localStorage.setItem(key, JSON.stringify(cfg));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+async function callStatelessIcsEndpoint(
+  icsUrl: string,
+  targetDateKey: string,
+  tz: string
+): Promise<{ events: CalendarEventItem[]; calendarLabel: string | null }> {
+  const endpoints = ['/.netlify/functions/gcal-ics', '/api/gcal-ics'];
+  let lastError: Error | null = null;
+
+  for (const endpoint of endpoints) {
+    const res = await fetch(endpoint, {
+      method: 'POST',
+      cache: 'no-store',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ icsUrl, date: targetDateKey, tz }),
+    });
+
+    if (res.status === 404 || res.status === 405) {
+      lastError = new Error(
+        `Servidor iCal indisponível neste endereço (${res.status}). Envie os arquivos atualizados (netlify.toml e netlify/functions) ao GitHub/Netlify ou use a aba Entrar com Google.`
+      );
+      continue;
+    }
+
+    const data = await readJsonSafe<{
+      ok?: boolean;
+      events?: CalendarEventItem[];
+      calendarLabel?: string | null;
+      error?: string;
+    }>(res, 'servidor');
+
+    if (!res.ok) {
+      throw new Error(data.error || 'Não foi possível validar esse link do Google Agenda.');
+    }
+
+    return {
+      events: data.events ?? [],
+      calendarLabel: data.calendarLabel ?? null,
+    };
+  }
+
+  throw lastError ?? new Error('Não foi possível acessar o servidor de agenda.');
+}
+
 export async function checkIcsCalendarStatus(
   workspaceId: string
 ): Promise<{ connected: boolean; label: string | null }> {
@@ -362,11 +433,22 @@ export async function checkIcsCalendarStatus(
     const res = await fetch(`/api/workspace/${encodeURIComponent(workspaceId)}/gcal-ics/status`, {
       cache: 'no-store',
     });
-    if (!res.ok) return { connected: false, label: null };
-    return await readJsonSafe<{ connected: boolean; label: string | null }>(res, 'servidor');
+    if (res.ok) {
+      const status = await readJsonSafe<{ connected: boolean; label: string | null }>(
+        res,
+        'servidor'
+      );
+      if (status.connected) return status;
+    }
   } catch {
-    return { connected: false, label: null };
+    // Fall back to local Netlify iCal config
   }
+
+  const local = getLocalIcsConfig(workspaceId);
+  if (local) {
+    return { connected: true, label: local.label ?? 'Google Agenda (.ics)' };
+  }
+  return { connected: false, label: null };
 }
 
 export async function connectIcsCalendar(
@@ -378,6 +460,17 @@ export async function connectIcsCalendar(
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ icsUrl }),
   });
+
+  if (res.status === 404 || res.status === 405) {
+    // Static / Netlify deployment: validate via Netlify Function and persist URL locally
+    const todayKey = dateKey(new Date());
+    const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || 'America/Sao_Paulo';
+    const result = await callStatelessIcsEndpoint(icsUrl, todayKey, tz);
+    const label = result.calendarLabel ?? 'Google Agenda (.ics)';
+    setLocalIcsConfig(workspaceId, { icsUrl: icsUrl.trim(), label });
+    return { label };
+  }
+
   const data = await readJsonSafe<{ ok?: boolean; label?: string | null; error?: string }>(
     res,
     'servidor'
@@ -385,13 +478,19 @@ export async function connectIcsCalendar(
   if (!res.ok) {
     throw new Error(data.error || 'Não foi possível vincular esse link do Google Agenda.');
   }
+  setLocalIcsConfig(workspaceId, null);
   return { label: data.label ?? null };
 }
 
 export async function disconnectIcsCalendar(workspaceId: string): Promise<void> {
-  await fetch(`/api/workspace/${encodeURIComponent(workspaceId)}/gcal-ics`, {
-    method: 'DELETE',
-  });
+  setLocalIcsConfig(workspaceId, null);
+  try {
+    await fetch(`/api/workspace/${encodeURIComponent(workspaceId)}/gcal-ics`, {
+      method: 'DELETE',
+    });
+  } catch {
+    // Ignore when static host has no backend
+  }
 }
 
 export async function fetchIcsCalendarEventsForDate(
@@ -400,12 +499,23 @@ export async function fetchIcsCalendarEventsForDate(
 ): Promise<{ events: CalendarEventItem[]; calendarLabel: string | null }> {
   const key = dateKey(targetDate);
   const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || 'America/Sao_Paulo';
+  const local = getLocalIcsConfig(workspaceId);
+
   const res = await fetch(
     `/api/workspace/${encodeURIComponent(workspaceId)}/gcal-ics/events?date=${encodeURIComponent(
       key
     )}&tz=${encodeURIComponent(tz)}`,
     { cache: 'no-store' }
   );
+
+  if ((res.status === 404 || res.status === 405) && local?.icsUrl) {
+    const result = await callStatelessIcsEndpoint(local.icsUrl, key, tz);
+    if (result.calendarLabel && result.calendarLabel !== local.label) {
+      setLocalIcsConfig(workspaceId, { ...local, label: result.calendarLabel });
+    }
+    return result;
+  }
+
   const data = await readJsonSafe<{
     events?: CalendarEventItem[];
     calendarLabel?: string | null;
@@ -414,6 +524,9 @@ export async function fetchIcsCalendarEventsForDate(
   }>(res, 'servidor');
   if (!res.ok) {
     if (data.code === 'ICAL_NOT_LINKED') {
+      if (local?.icsUrl) {
+        return await callStatelessIcsEndpoint(local.icsUrl, key, tz);
+      }
       throw makeNamedError(data.error || 'Agenda iCal não vinculada.', 'ICAL_NOT_LINKED');
     }
     throw new Error(data.error || 'Erro ao carregar eventos do Google Agenda.');

@@ -5,7 +5,7 @@ export async function readJsonSafe<T>(res: Response, fallbackContext = 'servidor
   if (!trimmed) {
     if (res.status === 404 || res.status === 405) {
       throw new Error(
-        `Rota indisponível no ${fallbackContext} (${res.status}). Recarregue a página ou republique o app se estiver no link compartilhado.`
+        `O backend do app não está ativo neste endereço (${res.status}). Use o link de desenvolvimento (ais-dev) ou publique o app em um servidor Node (npm start) para sincronizar o link .ics.`
       );
     }
     throw new Error(
